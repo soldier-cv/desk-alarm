@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [Unreleased]
+
+### Changed
+- 本地 Docker Compose 覆盖层为 Postgres 补充 CPU / 内存限制与 json-file 日志滚动（生产 API 服务此前已有限制，本次不改）。
+
 ## [v2.2.1] - 2026-11-28
 
 ### Changed
