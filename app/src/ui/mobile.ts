@@ -395,7 +395,8 @@ function planCardsMobile(): string {
   return `<div class="m-project-cards">${rows.map((r) => `
     <div class="m-project-card">
       <div class="m-project-top"><b>${esc(r.name)}</b><span class="mono">${r.total} 条</span></div>
-      <div class="m-project-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 ${esc(dayLabel(r.nextDueAt))} ${esc(hhmm(r.nextDueAt))}`} · 该标签下 ${r.total} 条，完成 ${r.done} 条</div>
+      <div class="m-project-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 ${esc(dayLabel(r.nextDueAt))} ${esc(hhmm(r.nextDueAt))}`}</div>
+      <div class="m-project-sub">该标签下 ${r.total} 条，完成 ${r.done} 条</div>
     </div>`).join('')}</div>`;
 }
 
@@ -581,7 +582,7 @@ async function renderMobileStats() {
 
 function findPursuit(id: string | null): Pursuit | undefined {
   if (!id) return undefined;
-  return pursuits.find((p) => p.id === id);
+  return pursuits.find((p) => p.id === id) ?? allPursuits.find((p) => p.id === id);
 }
 
 function openDetail(id: string) {

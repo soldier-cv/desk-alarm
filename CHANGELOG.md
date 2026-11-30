@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
-## [Unreleased]
+## [v2.3.0] - 2026-11-30
 
 ### Added
 - 新增 `startLead`（提前出现在今日）：截止当天 / 提前 1 天 / 3 天 / 1 周 / 现在就开始。到点前只出现在今日底部中性索引条带「在推进（N）· 今天不提醒」，最多 3 条，不进角标、不产生额外提醒；到期仍按原强弱规则。设计见 `docs/start-advancing.md`。
@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ### Fixed
 - 计划视图的「本周 / 下周」在周一算错：原先把已过去的周日当成本周边界，导致周三的条目落进「下周」。改为按即将到来的周日计算。
+- 移动端点击「在推进」条带里的条目打不开详情：`findPursuit` 只查当前视图列表，现已同时查全量列表。
+- 旧服务端不返回 `startLead` 时「提前出现在今日」整组没有选中态：回退显示默认「截止当天」，并提示需要更新服务端。
+- 今日空态桥接在「没有未定时间的条目」时仍显示「去安排」：改为只有存在未定条目才出现「去计划安排」，其余情况不显示该行。
+- 移动端项目卡的两段文字挤成一行被截断：改为「下一个节点」与「该标签下 N 条，完成 M 条」分两行展示。
 
 ## [v2.2.3] - 2026-11-30
 
