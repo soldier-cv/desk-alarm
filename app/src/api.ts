@@ -504,7 +504,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   };
   const dated = pickDate(explicit, true) ?? pickDate(shortDate, false);
   const rel = s.match(/(半|\d+|[零〇一二两三四五六七八九十]+)\s*(分钟|分|小时|时|钟头)\s*(之?后)?/);
-  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|周[一二三四五六日天])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚)?\s*(\d{1,2})\s*[:：点]\s*(\d{1,2}|半)?\s*分?/);
+  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天]|(?:周|星期)[一二三四五六日天])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚)?\s*(\d{1,2})\s*[:：点]\s*(\d{1,2}|半)?\s*分?/);
   const clock = s.match(/^\s*(\d{1,2})[:：](\d{2})\s*$/);
 
   if (dated) {
@@ -524,11 +524,12 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
     if (dayWord === '明天') d.setDate(d.getDate() + 1);
     else if (dayWord === '后天') d.setDate(d.getDate() + 2);
     else if (dayWord === '大后天') d.setDate(d.getDate() + 3);
-    else if (dayWord.startsWith('周')) {
+    else if (/周|星期/.test(dayWord)) {
       const map: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
-      const want = map[dayWord[1]] ?? 0;
+      const want = map[dayWord.slice(-1)] ?? 0;
       let delta = want - d.getDay();
       if (delta <= 0) delta += 7;
+      if (/^(下周|下个周)/.test(dayWord)) delta += 7;
       d.setDate(d.getDate() + delta);
     }
     let hour = Number(abs[3]);
@@ -551,6 +552,73 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
     if (d.getTime() <= now) d.setDate(d.getDate() + 1);
     out.remindAt = d.getTime();
     out.timeLabel = `今天 ${clock[1]}:${clock[2]}`;
+  }
+
+  if (out.remindAt === null) {
+    const at9 = (d: Date) => { d.setHours(9, 0, 0, 0); return d; };
+    const rollDay = (d: Date) => { if (d.getTime() <= now) d.setDate(d.getDate() + 1); return d; };
+    const weekdayMap: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+    const nextWeekday = (ch: string, weeksAhead: number) => {
+      const d = new Date(now);
+      let delta = (weekdayMap[ch] ?? 0) - d.getDay();
+      if (delta <= 0) delta += 7;
+      d.setDate(d.getDate() + delta + weeksAhead * 7);
+      return at9(d);
+    };
+    const relativeDays = s.match(/(\d+|[零〇一二两三四五六七八九十]+)\s*(天|日|周|个?月)\s*(之?后)?/);
+    const monthEdge = s.match(/(这个月|本月|下个月|下月)?\s*(月底|月初)/);
+    const weekEnd = s.match(/(这|本|下)?\s*周末/);
+    const weekOnly = s.match(/(本周|这周|下周|下个周)\s*([一二三四五六日天])|(?:周|星期)([一二三四五六日天])/);
+    const dayOnly = s.match(/(今天|明天|后天|大后天)/);
+
+    if (relativeDays) {
+      const n = cnNumber(relativeDays[1]) ?? 1;
+      const d = new Date(now);
+      if (/周/.test(relativeDays[2])) d.setDate(d.getDate() + n * 7);
+      else if (/月/.test(relativeDays[2])) d.setMonth(d.getMonth() + n);
+      else d.setDate(d.getDate() + n);
+      at9(d);
+      if (d.getTime() <= now) rollDay(d);
+      out.remindAt = d.getTime();
+      out.timeLabel = `${relativeDays[0].replace(/\s|之?后/g, '')} 09:00`;
+    } else if (monthEdge) {
+      const d = new Date(now);
+      const nextMonth = /^(下个月|下月)/.test(monthEdge[1] ?? '');
+      const baseMonth = d.getMonth() + (nextMonth ? 1 : 0);
+      if (monthEdge[2] === '月底') {
+        d.setDate(1);
+        d.setMonth(baseMonth + 1, 0);
+      } else {
+        d.setDate(1);
+        d.setMonth(baseMonth, 1);
+      }
+      at9(d);
+      if (d.getTime() <= now) {
+        if (monthEdge[2] === '月底') { d.setDate(1); d.setMonth(d.getMonth() + 1, 0); }
+        else d.setMonth(d.getMonth() + 1);
+      }
+      out.remindAt = d.getTime();
+      out.timeLabel = `${monthEdge[0].replace(/\s/g, '')} 09:00`;
+    } else if (weekEnd) {
+      const d = nextWeekday('六', /^下/.test(weekEnd[1] ?? '') ? 1 : 0);
+      if (d.getTime() <= now) rollDay(d);
+      out.remindAt = d.getTime();
+      out.timeLabel = `${weekEnd[0].replace(/\s/g, '')} 09:00`;
+    } else if (weekOnly) {
+      const qualifier = weekOnly[1] ?? '';
+      const ch = weekOnly[2] ?? weekOnly[3];
+      const d = nextWeekday(ch, /^(下周|下个周)/.test(qualifier) ? 1 : 0);
+      if (d.getTime() <= now) rollDay(d);
+      out.remindAt = d.getTime();
+      out.timeLabel = `${weekOnly[0].replace(/\s/g, '')} 09:00`;
+    } else if (dayOnly) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + (dayOnly[1] === '明天' ? 1 : dayOnly[1] === '后天' ? 2 : dayOnly[1] === '大后天' ? 3 : 0));
+      at9(d);
+      if (d.getTime() <= now) rollDay(d);
+      out.remindAt = d.getTime();
+      out.timeLabel = `${dayOnly[1]} 09:00`;
+    }
   }
 
   // 强弱由用户直接选，不由措辞推断；没填时间由服务端按最终选的强弱补默认值

@@ -30,4 +30,27 @@ describe('中文时间点解析', () => {
     expect(clockOf(parseInput('明天15:00交周报', now).remindAt)).toMatchObject({ day: 28, hour: 15 });
     expect(parseInput('随手记一条', now).remindAt).toBeNull();
   });
+
+  it('本周 / 下周与星期词带时段照常识别', () => {
+    expect(clockOf(parseInput('本周五下午3点评审', now).remindAt)).toMatchObject({ day: 4, hour: 15 });
+    expect(clockOf(parseInput('下周五上午9点交付', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
+    expect(clockOf(parseInput('星期五晚上8点聚餐', now).remindAt)).toMatchObject({ day: 4, hour: 20 });
+  });
+
+  it('只说日期不说时间时按次日上午 9 点识别', () => {
+    expect(clockOf(parseInput('本周五要完成一个游戏的小程序上线', now).remindAt)).toMatchObject({ day: 4, hour: 9 });
+    expect(clockOf(parseInput('下周五交付', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
+    expect(clockOf(parseInput('明天交周报', now).remindAt)).toMatchObject({ day: 28, hour: 9 });
+    expect(clockOf(parseInput('后天复盘', now).remindAt)).toMatchObject({ day: 29, hour: 9 });
+    expect(clockOf(parseInput('周五上线', now).remindAt)).toMatchObject({ day: 4, hour: 9 });
+  });
+
+  it('周末 / 月底 / 月初与 N 天后识别', () => {
+    expect(clockOf(parseInput('周末休息', now).remindAt)).toMatchObject({ day: 28, hour: 9 });
+    expect(clockOf(parseInput('月底结算', now).remindAt)).toMatchObject({ day: 30, hour: 9 });
+    expect(clockOf(parseInput('下个月初对账', now).remindAt)).toMatchObject({ day: 1, hour: 9 });
+    expect(clockOf(parseInput('3天后复检', now).remindAt)).toMatchObject({ day: 30, hour: 9 });
+    expect(clockOf(parseInput('2周后复盘', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
+    expect(clockOf(parseInput('1个月后归档', now).remindAt)).toMatchObject({ day: 27, hour: 9 });
+  });
 });
