@@ -20,6 +20,7 @@ const KINDS = ['text', 'link', 'path', 'image', 'audio'] as const;
 const STATUSES = ['inbox', 'active', 'paused', 'done', 'archived'] as const;
 const STEP_STATES = ['todo', 'doing', 'done'] as const;
 const FREQS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'] as const;
+const START_LEADS = ['due', 'd1', 'd3', 'd7', 'now'] as const;
 
 function oneOf<T extends string>(allowed: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (allowed as readonly string[]).includes(v);
@@ -108,6 +109,9 @@ export async function pursuitRoutes(app: FastifyInstance) {
         (typeof body.project !== 'string' || body.project.length > 60)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'project 必须是不超过 60 字的字符串' });
     }
+    if (body.startLead !== undefined && !oneOf(START_LEADS, body.startLead)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'startLead 取值不合法' });
+    }
 
     const userId = uid(req);
     const pursuit = await createPursuit(userId, body);
@@ -138,6 +142,9 @@ export async function pursuitRoutes(app: FastifyInstance) {
     if (body.project !== undefined && body.project !== null &&
         (typeof body.project !== 'string' || body.project.length > 60)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'project 必须是不超过 60 字的字符串' });
+    }
+    if (body.startLead !== undefined && !oneOf(START_LEADS, body.startLead)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'startLead 取值不合法' });
     }
 
     try {

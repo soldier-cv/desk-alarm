@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提前进入视野 · 效果图（评审后）</title>
+<style>
+  :root {
+    --bg:#0E1012; --low:#141619; --cont:#1A1D21; --high:#22262B; --highest:#2C3138;
+    --text:#ECEDF0; --muted:#9EA4AE; --dimtext:#8E949E; --line:#262A31; --strong-line:#7A808B;
+    --primary:#FF6333; --on-primary:#180904; --pc:#4A1C0E; --on-pc:#FFD7C9;
+    --secondary:#272D36; --on-secondary:#E3E7EE; --track:#252930;
+    --sans:"Segoe UI Variable Text","Segoe UI",-apple-system,system-ui,"Microsoft YaHei",sans-serif;
+    --mono:"Cascadia Mono",Consolas,monospace;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  button { font:inherit; color:inherit; background:none; border:none; cursor:pointer; }
+  .mock { width:100%; font-family:var(--sans); }
+  .tabs { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .tab { height:30px; padding:0 13px; border-radius:999px; font-size:12.5px; border:1px solid var(--line); background:var(--low); color:var(--muted); }
+  .tab.on { background:var(--pc); color:var(--on-pc); border-color:transparent; font-weight:600; }
+  .tabs-note { margin-left:auto; font-size:11px; color:var(--dimtext); }
+  .frame {
+    display:grid; grid-template-columns:198px minmax(0,1fr); height:620px; overflow:hidden;
+    background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:16px;
+    font:13px/1.5 var(--sans);
+  }
+  .side { display:flex; flex-direction:column; min-height:0; background:var(--low); border-right:1px solid var(--line); padding:10px 8px 8px; }
+  .brand { display:flex; align-items:center; gap:8px; padding:3px 6px 12px; }
+  .logo { width:22px; height:22px; flex:none; border-radius:6px; background:var(--primary); color:var(--on-primary); display:grid; place-items:center; }
+  .brand b { font-size:14px; font-weight:650; }
+  .nav { display:flex; align-items:center; gap:10px; width:100%; height:36px; padding:0 10px; border-radius:999px; color:var(--muted); font-size:12.5px; text-align:left; }
+  .nav.on { background:var(--pc); color:var(--on-pc); font-weight:600; }
+  .nav .ico { width:18px; height:18px; flex:none; display:grid; place-items:center; }
+  .nav-txt { flex:1; min-width:0; }
+  .nav .count { margin-left:auto; font:10.5px var(--mono); color:var(--dimtext); }
+  .nav .count.alert { background:var(--primary); color:var(--on-primary); padding:1px 6px; border-radius:999px; font-weight:600; }
+  .sep { height:1px; background:var(--line); margin:9px 6px; }
+  .nav-head { font-size:10.5px; font-weight:600; color:var(--dimtext); padding:3px 10px 5px; }
+  .dev { display:flex; align-items:center; gap:7px; padding:5px 10px; font-size:11.5px; color:var(--muted); }
+  .dev .dot { width:7px; height:7px; border-radius:50%; background:var(--dimtext); }
+  .dev .dot.on { background:var(--primary); }
+  .dev .st { margin-left:auto; font-size:10.5px; color:var(--dimtext); }
+  .foot { margin-top:auto; border-top:1px solid var(--line); padding:8px 6px 0; display:flex; align-items:center; gap:8px; font-size:11.5px; }
+  .ava { width:24px; height:24px; border-radius:50%; background:var(--secondary); color:var(--on-secondary); display:grid; place-items:center; font-size:11px; font-weight:700; }
+
+  .main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .head { flex:none; padding:18px 22px 10px; }
+  .head h1 { font-size:20px; font-weight:650; letter-spacing:-.015em; }
+  .head p { font-size:11.5px; color:var(--dimtext); margin-top:3px; }
+  .cap { flex:none; display:flex; align-items:center; gap:8px; height:36px; margin:0 20px 8px; padding:0 7px 0 11px; background:var(--cont); border:1px solid var(--line); border-radius:12px; }
+  .cap .plus { color:var(--primary); display:grid; place-items:center; flex:none; }
+  .cap input { flex:1; min-width:0; border:0; outline:0; background:none; color:var(--text); font:12.5px var(--sans); }
+  .cap input::placeholder { color:var(--dimtext); }
+  .seg2 { display:inline-flex; padding:2px; gap:2px; background:var(--low); border:1px solid var(--line); border-radius:999px; }
+  .seg2 button { height:22px; padding:0 8px; border-radius:999px; font-size:10.5px; color:var(--muted); }
+  .seg2 button.on { background:var(--secondary); color:var(--on-secondary); font-weight:600; }
+  .go { height:26px; padding:0 10px; border-radius:999px; background:var(--primary); color:var(--on-primary); font-size:11.5px; font-weight:700; }
+  .scroll { flex:1; min-height:0; overflow-y:auto; padding:0 16px 18px; }
+  .scroll::-webkit-scrollbar { width:8px; }
+  .scroll::-webkit-scrollbar-thumb { background:#2D323A; border-radius:999px; }
+  .screen { display:none; }
+  .screen.on { display:block; }
+
+  .receipt { display:flex; align-items:center; gap:9px; margin:0 3px 8px; padding:9px 11px; border-radius:10px; background:var(--cont); border:1px solid var(--line); font-size:12px; }
+  .receipt .ok { width:18px; height:18px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--secondary); color:var(--text); font-size:11px; font-weight:700; }
+  .receipt .link { margin-left:auto; }
+  .link { color:var(--primary); font-size:11.5px; font-weight:600; white-space:nowrap; }
+  .anno { position:absolute; z-index:2; width:17px; height:17px; border-radius:50%; background:var(--primary); color:var(--on-primary); font:600 10px/17px var(--mono); text-align:center; box-shadow:0 0 0 3px var(--bg); }
+  .rel { position:relative; }
+
+  .group { display:flex; align-items:center; gap:8px; padding:12px 7px 6px; font-size:11.5px; font-weight:600; color:var(--dimtext); }
+  .group.hot { color:var(--primary); }
+  .group .line { flex:1; height:1px; background:var(--line); }
+  .g-cnt { font:10.5px var(--mono); opacity:.85; }
+  .item { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; margin:0 2px 5px; padding:9px 11px; border-radius:10px; background:var(--low); border:1px solid var(--line); }
+  .item.over { background-image:linear-gradient(90deg, rgba(255,99,51,.38), transparent 95%); box-shadow:inset 4px 0 0 var(--primary); }
+  .item.due { background-image:linear-gradient(90deg, rgba(255,99,51,.28), transparent 80%); box-shadow:inset 3px 0 0 var(--primary); }
+  .item.strip { background:var(--cont); box-shadow:none; border-color:var(--line); }
+  .it-time { display:flex; align-items:center; gap:5px; font:10.5px var(--mono); color:var(--dimtext); margin-bottom:3px; flex-wrap:wrap; }
+  .item.over .it-time { color:var(--primary); font-weight:600; }
+  .udot { width:5px; height:5px; border-radius:50%; flex:none; background:#8A6F5E; }
+  .item.over .udot, .item.due .udot { background:var(--primary); }
+  .title { font-size:13px; font-weight:500; line-height:1.4; }
+  .meta { display:flex; align-items:center; gap:6px; margin-top:5px; flex-wrap:wrap; }
+  .pchip { font-size:10px; line-height:16px; padding:0 6px; border-radius:4px; background:var(--secondary); color:var(--on-secondary); }
+  .str { font:600 9.5px var(--sans); color:var(--on-pc); background:var(--pc); border-radius:999px; padding:1px 6px; }
+  .sbar { width:38px; height:3px; border-radius:999px; background:var(--track); overflow:hidden; display:inline-block; vertical-align:middle; }
+  .sbar i { display:block; height:100%; background:var(--dimtext); }
+  .frac { font:10px var(--mono); color:var(--dimtext); }
+  .acts { display:flex; gap:4px; }
+  .mini { height:26px; padding:0 9px; border-radius:999px; font-size:11px; color:var(--muted); border:1px solid var(--line); }
+  .mini.tonal { background:var(--secondary); color:var(--on-secondary); font-weight:600; border-color:transparent; }
+  .tail { display:flex; align-items:center; gap:6px; padding:12px 7px 0; font-size:11.5px; color:var(--dimtext); }
+
+  .strip-head { display:flex; align-items:center; gap:8px; margin:16px 3px 0; padding-top:12px; border-top:1px solid var(--strong-line); font-size:11.5px; font-weight:600; color:var(--dimtext); }
+  .strip-head .g-cnt { margin-left:auto; }
+  .strip-note { margin:6px 3px 4px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--low); font-size:11.5px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .strip-note button { margin-left:auto; color:var(--dimtext); font-size:11px; }
+  .strip-more { padding:8px 7px 0; font-size:11.5px; color:var(--dimtext); }
+
+  .projects { display:flex; gap:8px; margin:2px 3px 4px; }
+  .pcard { flex:1; min-width:0; background:var(--cont); border:1px solid var(--line); border-radius:10px; padding:9px 11px; }
+  .p-top { display:flex; align-items:baseline; gap:8px; }
+  .p-name { font-size:12.5px; font-weight:600; }
+  .p-frac { margin-left:auto; font:10.5px var(--mono); color:var(--dimtext); }
+  .p-next { font-size:10.5px; color:var(--dimtext); margin-top:5px; }
+
+  .same-list { margin:4px 3px 6px; padding:10px 12px; background:var(--cont); border:1px solid var(--line); border-radius:10px; }
+  .same-title { font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px; }
+  .same-row { display:flex; align-items:center; gap:8px; padding:5px 0; border-top:1px solid var(--line); font-size:11.5px; }
+  .same-row .when { font:10.5px var(--mono); color:var(--dimtext); width:104px; flex:none; }
+  .same-row .txt { flex:1; }
+
+  .editor { max-width:540px; margin:2px auto 0; padding:12px 14px; background:var(--cont); border:1px solid var(--line); border-radius:12px; }
+  .editor h2 { font-size:14px; font-weight:650; margin-bottom:12px; }
+  .fld { margin-bottom:12px; }
+  .fld label { display:block; font-size:11px; font-weight:600; color:var(--muted); margin-bottom:5px; }
+  .input { width:100%; background:var(--low); color:var(--text); border:1px solid var(--strong-line); border-radius:8px; padding:7px 10px; font:12px var(--sans); }
+  .hint { font-size:10.5px; color:var(--dimtext); margin-top:5px; }
+  .seg3 { display:flex; gap:4px; flex-wrap:wrap; }
+  .seg3 button { height:26px; padding:0 9px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:11px; }
+  .seg3 button.on { background:var(--secondary); color:var(--on-secondary); border-color:transparent; font-weight:600; }
+  .preview { margin-top:4px; padding:9px 11px; border-radius:8px; background:var(--low); border:1px solid var(--line); color:var(--muted); font-size:12px; }
+
+  .notes { display:grid; gap:6px; margin-top:14px; font-size:12.5px; line-height:1.55; color:var(--muted); }
+  .notes .n { display:flex; gap:8px; }
+  .notes .n b { flex:none; width:17px; height:17px; margin-top:1px; border-radius:50%; background:var(--primary); color:var(--on-primary); font:600 10px/17px var(--mono); text-align:center; }
+
+  @media (max-width:640px) {
+    .frame { grid-template-columns:56px minmax(0,1fr); height:560px; }
+    .side { padding:9px 4px 6px; }
+    .brand { justify-content:center; padding:3px 0 10px; }
+    .brand b, .nav-txt, .nav .count, .nav-head, .dev .st, .dev .name, .foot .uname { display:none; }
+    .nav { justify-content:center; padding:0; height:38px; }
+    .dev { justify-content:center; padding:6px 0; }
+    .foot { justify-content:center; }
+    .head { padding:14px 13px 8px; }
+    .head h1 { font-size:18px; }
+    .head p { display:none; }
+    .cap { margin:0 12px 8px; }
+    .cap .seg2 { display:none; }
+    .scroll { padding:0 9px 14px; }
+    .mini:not(.tonal) { display:none; }
+    .tabs-note { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="mock">
+  <div class="tabs">
+    <button class="tab on" data-screen="today">今日 · 在推进</button>
+    <button class="tab" data-screen="plan">计划 · 独立条目</button>
+    <button class="tab" data-screen="editor">编辑器 · 提前出现在今日</button>
+    <span class="tabs-note">DeskAlarm · 效果图（按评审定稿重做）</span>
+  </div>
+
+  <div class="frame">
+    <aside class="side">
+      <div class="brand">
+        <span class="logo"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/></svg></span><b>DeskAlarm</b>
+      </div>
+      <nav>
+        <button class="nav on" data-go="today">
+          <span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none"/></svg></span>
+          <span class="nav-txt">今日待办</span><span class="count alert">3</span>
+        </button>
+        <button class="nav" data-go="plan">
+          <span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M7 14h3M13 14h4M7 17h3"/></svg></span>
+          <span class="nav-txt">计划</span><span class="count">9</span>
+        </button>
+        <button class="nav"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></svg></span><span class="nav-txt">全部待办</span></button>
+        <button class="nav"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span class="nav-txt">推进看板</span></button>
+        <button class="nav"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span><span class="nav-txt">已完成</span><span class="count">12</span></button>
+        <div class="sep"></div>
+        <div class="nav-head">协同与设备</div>
+        <button class="nav"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M17.5 12v3M20.5 12v2.5"/></svg></span><span class="nav-txt">Agent 令牌</span></button>
+        <div class="dev"><i class="dot on"></i><span class="name">办公台式机</span><span class="st">在线</span></div>
+      </nav>
+      <div class="foot"><span class="ava">S</span><span class="uname">soldier</span></div>
+    </aside>
+
+    <main class="main">
+      <div class="head"><h1 id="h1">今日待办</h1><p id="sub">今天到期或已逾期，按截止时间从近到远</p></div>
+      <div class="cap">
+        <span class="plus"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg></span>
+        <input placeholder="想到什么就记下来，回车进待办，带时间自动设截止" readonly>
+        <div class="seg2"><button class="on">弱</button><button>强</button></div>
+        <button class="go">记一条</button>
+      </div>
+
+      <div class="scroll">
+        <section class="screen on" id="s-today">
+          <div class="receipt rel">
+            <span class="anno" style="top:-7px; left:-7px;">2</span>
+            <span class="ok">✓</span>
+            <span>已保存「论文第三章 · 定提纲」· 截止 11/30 09:00 · 已加入今日「在推进」，今天不提醒</span>
+            <button class="link" data-go="today">查看这条 →</button>
+          </div>
+
+          <div class="group hot"><span>已逾期 · 待处理</span><span class="g-cnt">1</span><span class="line"></span></div>
+          <article class="item over">
+            <div class="it-main">
+              <div class="it-time"><i class="udot"></i><span>逾期 2 天 · 停滞 1 天</span><span class="str">强</span></div>
+              <div class="title">交实验数据</div>
+              <div class="meta"><span class="pchip">论文</span></div>
+            </div>
+            <div class="acts"><button class="mini">延期</button><button class="mini tonal">完成</button></div>
+          </article>
+
+          <div class="group"><span>今天到期</span><span class="g-cnt">2</span><span class="line"></span></div>
+          <article class="item due">
+            <div class="it-main"><div class="it-time"><i class="udot"></i><span>今天 10:35 · 停滞 3 小时</span></div><div class="title">提交日报</div></div>
+            <div class="acts"><button class="mini">延期</button><button class="mini tonal">完成</button></div>
+          </article>
+          <article class="item">
+            <div class="it-main"><div class="it-time"><i class="udot"></i><span>今天 10:50 · 刚刚跟进过</span></div><div class="title">站会</div></div>
+            <div class="acts"><button class="mini">延期</button><button class="mini tonal">完成</button></div>
+          </article>
+
+          <div class="strip-head rel">
+            <span class="anno" style="top:-6px; left:-7px;">1</span>
+            <span>在推进（3）· 今天不提醒</span><span class="g-cnt">3</span>
+          </div>
+          <div class="strip-note">这些事已开工但今天不到期，今天不会提醒你。到截止时间才按原来的强弱规则提醒。<button>知道了×</button></div>
+
+          <article class="item strip">
+            <div class="it-main">
+              <div class="it-time"><span>到期 11/30 09:00（还有 7 天）</span></div>
+              <div class="title">论文第三章 · 定提纲</div>
+              <div class="meta"><span class="pchip">论文</span><span class="sbar"><i style="width:33%"></i></span><span class="frac">步骤 1/3</span></div>
+            </div>
+            <div class="acts"><button class="mini">延期</button><button class="mini">拆小</button><button class="mini tonal">完成</button></div>
+          </article>
+          <article class="item strip">
+            <div class="it-main">
+              <div class="it-time"><span>到期 12/03 09:00（还有 3 天）</span></div>
+              <div class="title">评审材料 · 发给导师</div>
+              <div class="meta"><span class="pchip">论文</span></div>
+            </div>
+            <div class="acts"><button class="mini">延期</button><button class="mini">拆小</button><button class="mini tonal">完成</button></div>
+          </article>
+          <article class="item strip">
+            <div class="it-main">
+              <div class="it-time"><span>到期 12/05 10:00（还有 5 天）</span></div>
+              <div class="title">体检预约</div>
+            </div>
+            <div class="acts"><button class="mini">延期</button><button class="mini">拆小</button><button class="mini tonal">完成</button></div>
+          </article>
+          <div class="strip-more">还有 2 条，去计划按日期查看 →</div>
+
+          <div class="tail">后面 7 天还有 1 件 · 2 条没定时间 <button class="link" data-go="plan">查看计划 →</button></div>
+        </section>
+
+        <section class="screen" id="s-plan">
+          <div class="projects">
+            <div class="pcard">
+              <div class="p-top"><span class="p-name">论文</span><span class="p-frac">3 条</span></div>
+              <div class="p-next">下一个 12/03 09:00 · 该标签下 3 条，完成 1 条</div>
+            </div>
+            <div class="pcard">
+              <div class="p-top"><span class="p-name">装修</span><span class="p-frac">5 条</span></div>
+              <div class="p-next">下一个 12/08 14:00 · 该标签下 5 条，完成 0 条</div>
+            </div>
+          </div>
+
+          <div class="same-list rel">
+            <span class="anno" style="top:-7px; left:-7px;">4</span>
+            <div class="same-title">论文 · 3 条独立条目（只读）</div>
+            <div class="same-row"><span class="when">到期 11/30 09:00</span><span class="txt">定提纲 · 已完成 1 条步骤</span></div>
+            <div class="same-row"><span class="when">到期 12/03 09:00</span><span class="txt">评审材料 · 发给导师 · 距开工 3 天</span></div>
+            <div class="same-row"><span class="when">到期 12/10 09:00</span><span class="txt">交实验报告 · 已开工</span></div>
+          </div>
+
+          <div class="group hot"><span>已逾期 · 待处理</span><span class="g-cnt">1</span><span class="line"></span></div>
+          <article class="item over"><div class="it-main"><div class="it-time"><i class="udot"></i><span>逾期 2 天</span></div><div class="title">交实验数据</div></div></article>
+          <div class="group"><span>今天到期</span><span class="g-cnt">2</span><span class="line"></span></div>
+          <article class="item due"><div class="it-main"><div class="it-time"><i class="udot"></i><span>今天 10:35</span></div><div class="title">提交日报</div></div></article>
+          <div class="group"><span>本周</span><span class="g-cnt">2</span><span class="line"></span></div>
+          <article class="item"><div class="it-main"><div class="it-time"><span>到期 12/03 09:00（还有 3 天）</span></div><div class="title">评审材料 · 发给导师</div><div class="meta"><span class="pchip">论文</span></div></div></article>
+          <article class="item"><div class="it-main"><div class="it-time"><span>周五 10:00</span></div><div class="title">体检预约</div></div></article>
+        </section>
+
+        <section class="screen" id="s-editor">
+          <div class="editor rel">
+            <span class="anno" style="top:-7px; left:-7px;">3</span>
+            <h2>推进详情</h2>
+            <div class="fld"><label>事项内容</label><div class="input">论文第三章 · 定提纲</div></div>
+            <div class="fld"><label>项目 / 轨道</label><div class="input">论文</div><div class="hint">只用于计划页汇总，不额外提醒</div></div>
+            <div class="fld"><label>提醒类型</label><div class="seg3"><button class="on">弱提醒</button><button>强提醒</button></div></div>
+            <div class="fld"><label>截止时间</label><div class="input">11/30 09:00</div></div>
+            <div class="fld">
+              <label>提前出现在今日</label>
+              <div class="seg3"><button class="on">只在截止当天</button><button>提前 1 天</button><button>提前 3 天</button><button>提前 1 周</button><button>现在就开始</button></div>
+              <div class="hint">不产生额外提醒；到期仍按原规则提醒。除「现在就开始」外都随截止时间移动；「现在就开始」固定在创建时刻。</div>
+            </div>
+            <div class="fld"><label>步骤清单（1/3）</label><div class="input">定提纲 · 写初稿 · 校对</div></div>
+            <div class="preview">将提前出现在今日「在推进」· 11/30 截止（还有 7 天）· 不发额外提醒</div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="notes">
+    <div class="n"><b>1</b><span>主列表仍只放今天到期/逾期；底部「在推进」是中性索引条带，最多 3 条，不进角标、不用红绿。</span></div>
+    <div class="n"><b>2</b><span>回执写清截止时间和「已加入在推进」，链接打开这条详情，不无脑跳计划页。</span></div>
+    <div class="n"><b>3</b><span>只加一个字段「提前出现在今日」；不发开工通知，到期提醒规则不变；删掉「推进方式」。</span></div>
+    <div class="n"><b>4</b><span>计划页不做阶段时间线；同标签条目只读列出，项目卡只汇总下一个节点和条数。</span></div>
+  </div>
+</div>
+
+<script>
+  const titles = {
+    today: ['今日待办', '今天到期或已逾期，按截止时间从近到远'],
+    plan: ['计划', '从今天起的时间轴；项目只做汇总，不额外提醒'],
+    editor: ['推进详情', '提前出现在今日；不产生额外提醒']
+  };
+  function show(name) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.screen === name));
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
+    document.getElementById('h1').textContent = titles[name][0];
+    document.getElementById('sub').textContent = titles[name][1];
+    document.querySelectorAll('.nav[data-go]').forEach(n => n.classList.toggle('on',
+      n.dataset.go === (name === 'plan' ? 'plan' : 'today')));
+  }
+  document.querySelectorAll('[data-screen], [data-go]').forEach(el => {
+    el.addEventListener('click', () => show(el.dataset.screen || el.dataset.go));
+  });
+</script>
+</body>
+</html>

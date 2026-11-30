@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS pursuits (
 
   importance      integer NOT NULL DEFAULT 1,        -- 1=P2 默认, 2=P1, 3=P0
   due_at          timestamptz,
+  start_lead      text NOT NULL DEFAULT 'due',
   recurrence      jsonb,
   context         jsonb,
   commitment      jsonb,
@@ -184,3 +185,5 @@ CREATE TABLE IF NOT EXISTS settings (
 ALTER TABLE pursuits DROP COLUMN IF EXISTS nature;
 -- 幂等升级：旧库补上展示用项目分组列
 ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS project text;
+-- 幂等升级：旧库补上提前出现在今日的展示字段
+ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS start_lead text NOT NULL DEFAULT 'due';

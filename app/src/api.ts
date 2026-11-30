@@ -9,6 +9,7 @@ import type {
   NudgeLevel, Overview, Pursuit, PursuitStatus, RecurrenceRule, Role, ServerMessage, Settings,
   Step, StepEdit, StepState, UpdatePursuitRequest, UpdateStepRequest, User,
 } from '../../shared/types';
+import { startAtOf } from '../../shared/types';
 
 export type {
   AddStepRequest, AgentScope, AgentToken, ClientMessage, Commitment, CreatePursuitRequest,
@@ -16,12 +17,12 @@ export type {
   FocusItem, FocusResult, Importance, LoginResponse, MyStats, Nudge, NudgeChannel,
   NudgeLevel, Overview, Platform, Pursuit, PursuitContext, PursuitStatus,
   ReminderStrength,
-  RecurrenceRule, Role, ServerMessage, Settings, Step, StepEdit, StepState, TransportName,
+  RecurrenceRule, Role, ServerMessage, Settings, StartLead, Step, StepEdit, StepState, TransportName,
   UpdatePursuitRequest, UpdateStepRequest, User,
 } from '../../shared/types';
 
 export {
-  importanceForStrength, levelForStrength, strengthOfImportance, strengthOfLevel,
+  importanceForStrength, levelForStrength, strengthOfImportance, strengthOfLevel, startAtOf,
 } from '../../shared/types';
 
 export type PursuitView = 'today' | 'plan' | 'todo' | 'done' | 'archived';
@@ -72,6 +73,37 @@ export function countsOf(pursuits: Pursuit[]): CountsResult {
   return { counts, pendingFollowup: 0, todo, today, week, undated, nextDueAt };
 }
 
+export interface AdvanceStrip {
+  shown: Pursuit[];
+  more: number;
+  all: number;
+  ids: Set<string>;
+}
+
+/** 今日页底部「在推进」索引条带的唯一成员谓词 */
+export function advanceStrip(list: Pursuit[], now = serverNow()): AdvanceStrip {
+  const end = new Date(now);
+  end.setHours(23, 59, 59, 999);
+  const members = list
+    .filter((p) => p.status !== 'done' && p.status !== 'archived' &&
+      startAtOf(p) <= now && (p.dueAt === null || p.dueAt > end.getTime()))
+    .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
+  return {
+    shown: members.slice(0, 3),
+    more: Math.max(0, members.length - 3),
+    all: members.length,
+    ids: new Set(members.map((p) => p.id)),
+  };
+}
+
+/** 条带与计划页统一的到期文案；禁止裸写「还剩 N 天」 */
+export function advanceDueLabel(p: Pursuit, now = serverNow()): string {
+  if (p.dueAt === null) return '未设截止';
+  if (p.dueAt <= now) return `逾期 ${lateBy(p.dueAt)}`;
+  const days = Math.ceil((p.dueAt - now) / 86_400_000);
+  return `到期 ${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}（还有 ${days} 天）`;
+}
+
 export function filterForView(
   list: Pursuit[], view: PursuitView, now = serverNow(),
 ): Pursuit[] {
@@ -96,7 +128,7 @@ export function groupForView(
   endToday.setHours(23, 59, 59, 999);
   const tomorrowEnd = endToday.getTime() + 86_400_000;
   const sunday = new Date(endToday);
-  sunday.setDate(sunday.getDate() - sunday.getDay());
+  sunday.setDate(sunday.getDate() + ((7 - sunday.getDay()) % 7));
   sunday.setHours(23, 59, 59, 999);
   const nextSunday = sunday.getTime() + 7 * 86_400_000;
 

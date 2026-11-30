@@ -218,11 +218,13 @@ try {
   ok('无时间默认 active（不是收集箱语义）', pth.json.pursuit?.status === 'active');
 
   const project = await api('/pursuits', { method: 'POST', token: ta, body: {
-    text: '写季度报告', nature: 'project', project: '季度报告', importance: 3, steps: ['列提纲', '写初稿', '校对'],
+    text: '写季度报告', nature: 'project', project: '季度报告', importance: 3, startLead: 'now',
+    steps: ['列提纲', '写初稿', '校对'],
   } });
   const projId = project.json.pursuit.id;
   ok('兼容旧客户端附带 nature 写入', project.status === 201 && project.json.pursuit?.nature === undefined);
   ok('project 展示标签落库', project.json.pursuit?.project === '季度报告');
+  ok('startLead 落库且默认 due', project.json.pursuit?.startLead === 'now' && pth.json.pursuit?.startLead === 'due');
   ok('建项目带 3 个步骤', project.json.pursuit.steps?.length === 3);
   ok('步骤默认 todo', project.json.pursuit.steps?.every((s) => s.state === 'todo'));
   ok('进度初始为 0', project.json.pursuit.progress === 0);
@@ -541,6 +543,8 @@ try {
   ok('全空格 text 被拒', blank.status === 400);
   const badEnum = await api('/pursuits', { method: 'POST', token: ta, body: { text: 'x', importance: 9 } });
   ok('非法 importance 被拒', badEnum.status === 400);
+  const badLead = await api('/pursuits', { method: 'POST', token: ta, body: { text: 'x', startLead: 'week' } });
+  ok('非法 startLead 被拒', badLead.status === 400);
   const badRec = await api('/pursuits', { method: 'POST', token: ta, body: { text: 'x', recurrence: { freq: 'hourly' } } });
   ok('非法重复规则被拒', badRec.status === 400);
   const ambiguousRec = await api('/pursuits', { method: 'POST', token: ta, body: {

@@ -91,6 +91,7 @@ export const TOOLS: ToolDef[] = [
         url: { type: 'string' },
         path: { type: 'string' },
         project: { type: 'string', description: '展示用项目分组标签，不参与调度' },
+        startLead: { type: 'string', enum: ['due', 'd1', 'd3', 'd7', 'now'], description: '提前出现在今日的方式，默认 due；不产生额外提醒' },
         importance: { type: 'integer', minimum: 1, maximum: 3, description: '1=P2 默认，2=P1，3=P0' },
         dueAt: { type: ['integer', 'string', 'null'], description: 'epoch 毫秒或日期字符串' },
         recurrence: { type: 'object' },
@@ -185,6 +186,7 @@ export const TOOLS: ToolDef[] = [
               steps: { type: 'array', items: { type: 'string' } },
               importance: { type: 'integer' },
               dueAt: { type: ['integer', 'string', 'null'] },
+              startLead: { type: 'string', enum: ['due', 'd1', 'd3', 'd7', 'now'] },
               reason: { type: 'string' },
               action: { type: 'string' },
               note: { type: 'string' },
@@ -451,6 +453,7 @@ async function describeOp(op: Op, i: number, userId: string): Promise<Record<str
           重复: op.req.recurrence ?? null,
           备注: op.req.note ?? null,
           项目: op.req.project ?? null,
+          提前出现: op.req.startLead ?? 'due',
         },
         依据: op.reason ?? null,
       };
@@ -586,6 +589,11 @@ function buildCreateRequest(args: Record<string, unknown>): CreatePursuitRequest
   if (args.url !== undefined) req.url = String(args.url);
   if (args.path !== undefined) req.path = String(args.path);
   if (args.project !== undefined) req.project = String(args.project).trim() || null;
+  if (args.startLead !== undefined) {
+    const v = String(args.startLead);
+    if (!['due', 'd1', 'd3', 'd7', 'now'].includes(v)) throw new Error(`未知 startLead ${v}`);
+    req.startLead = v as CreatePursuitRequest['startLead'];
+  }
 
   if (args.importance !== undefined) {
     const n = Number(args.importance);

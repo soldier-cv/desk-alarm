@@ -82,6 +82,21 @@ export function importanceForStrength(strength: ReminderStrength): Importance {
   return strength === 'strong' ? 3 : 1;
 }
 
+/** 提前出现在今日的方式；服务端调度引擎不读此字段，只做客户端展示分组 */
+export type StartLead = 'due' | 'd1' | 'd3' | 'd7' | 'now';
+
+/** 派生开始时刻；服务端调度不读它，只用于客户端分组与跟进时的关注锁定 */
+export function startAtOf(p: Pick<Pursuit, 'dueAt' | 'startLead' | 'createdAt'>): number {
+  if (p.dueAt === null) return p.startLead === 'due' ? Infinity : p.createdAt;
+  switch (p.startLead) {
+    case 'd1': return p.dueAt - 86_400_000;
+    case 'd3': return p.dueAt - 3 * 86_400_000;
+    case 'd7': return p.dueAt - 7 * 86_400_000;
+    case 'now': return p.createdAt;
+    default: return p.dueAt;
+  }
+}
+
 /** 没填截止时间时的默认值：强 2 小时、弱 1 天 */
 export function defaultDueMs(strength: ReminderStrength, now: number): number {
   return now + (strength === 'strong' ? 2 * 60 * 60_000 : 24 * 60 * 60_000);
@@ -129,6 +144,8 @@ export interface Pursuit {
   strength: ReminderStrength;
   importance: Importance;
   dueAt: number | null;
+  /** 提前出现在今日的方式；默认只在截止当天 */
+  startLead: StartLead;
   recurrence: RecurrenceRule | null;
   context: PursuitContext | null;
   commitment: Commitment | null;
@@ -243,6 +260,7 @@ export interface CreatePursuitRequest {
   strength?: ReminderStrength;
   importance?: Importance;
   project?: string | null;
+  startLead?: StartLead;
   dueAt?: number | string | null;
   recurrence?: RecurrenceRule | null;
   context?: PursuitContext | null;
@@ -258,6 +276,7 @@ export interface UpdatePursuitRequest {
   strength?: ReminderStrength;
   importance?: Importance;
   project?: string | null;
+  startLead?: StartLead;
   dueAt?: number | string | null;
   recurrence?: RecurrenceRule | null;
   context?: PursuitContext | null;

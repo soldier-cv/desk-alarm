@@ -7,10 +7,11 @@ import {
   ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
   hhmm, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized, parseInput, probeServer, saveConfig,
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
+  advanceStrip, advanceDueLabel,
   FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
   type ClientPlatform, type Followup, type FollowupAction, type MyStats,
   type Pursuit, type PursuitStatus, type ReminderStrength,
-  type ServerMessage, type Settings, type StepEdit, type StepState,
+  type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
 import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-form';
@@ -193,6 +194,7 @@ function setConn(state: 'connecting' | 'open' | 'closed') {
 
 function openCaptureSheet() {
   let strength: ReminderStrength = 'weak';
+  let startNow = false;
   const mask = document.createElement('div');
   mask.className = 'md-mask sheet-mode';
   const dlg = document.createElement('div');
@@ -213,6 +215,9 @@ function openCaptureSheet() {
         <button type="button" class="cap-chip" data-append="明天9:00 ">明早 9:00</button>
       </div>
       <div class="cap-chips" id="cap-parse"></div>
+      <div style="margin-top:10px">
+        <button type="button" class="cap-chip" id="cap-start-now" title="从现在起进入今日「在推进」，不发额外提醒">+ 现在开始推进</button>
+      </div>
       <div style="margin-top:14px">
         <div class="seg" id="cap-seg">
           <button type="button" class="on" data-strength="weak">弱提醒（通知）</button>
@@ -261,6 +266,11 @@ function openCaptureSheet() {
     });
     renderPreview();
   });
+  dlg.querySelector('#cap-start-now')!.addEventListener('click', (ev) => {
+    startNow = !startNow;
+    (ev.currentTarget as HTMLElement).classList.toggle('hot', startNow);
+    renderPreview();
+  });
   dlg.querySelector('#cap-close')!.addEventListener('click', close);
   mask.addEventListener('mousedown', (ev) => { if (ev.target === mask) close(); });
 
@@ -275,15 +285,17 @@ function openCaptureSheet() {
         path: p.kind === 'path' ? text : null,
         dueAt: p.remindAt,
         strength,
+        startLead: startNow ? 'now' : 'due',
       });
       close();
       const due = pursuit?.dueAt ?? p.remindAt;
       const end = new Date(serverNow());
       end.setHours(23, 59, 59, 999);
       const inToday = due !== null && due <= end.getTime();
+      const adv = !inToday && startNow ? ' · 已加入今日「在推进」，今天不提醒' : '';
       toast(due === null
         ? '已存进待办'
-        : `已保存 · 排到 ${dayLabel(due)} ${hhmm(due)}${inToday ? '' : ' · 在计划查看'}`);
+        : `已保存 · 截止 ${dayLabel(due)} ${hhmm(due)}${adv}`);
       void refresh();
     } catch (e) {
       toast('保存失败：' + msgOf(e));
@@ -382,40 +394,66 @@ function planCardsMobile(): string {
   if (!rows.length) return '';
   return `<div class="m-project-cards">${rows.map((r) => `
     <div class="m-project-card">
-      <div class="m-project-top"><b>${esc(r.name)}</b><span class="mono">${r.done}/${r.total}</span></div>
-      <div class="m-project-bar"><i style="width:${r.total ? Math.round((r.done / r.total) * 100) : 0}%"></i></div>
-      <div class="m-project-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 ${esc(dayLabel(r.nextDueAt))} ${esc(hhmm(r.nextDueAt))}`}</div>
+      <div class="m-project-top"><b>${esc(r.name)}</b><span class="mono">${r.total} 条</span></div>
+      <div class="m-project-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 ${esc(dayLabel(r.nextDueAt))} ${esc(hhmm(r.nextDueAt))}`} · 该标签下 ${r.total} 条，完成 ${r.done} 条</div>
     </div>`).join('')}</div>`;
 }
 
-function todayBridgeMobile(): string {
-  const c = countsOf(allPursuits);
-  if (!c.week && !c.undated) return '';
+function remainingMobile(): { week: number; undated: number; next: Pursuit[] } {
   const now = serverNow();
   const end = new Date(now);
   end.setHours(23, 59, 59, 999);
   const weekEnd = end.getTime() + 7 * 86_400_000;
-  const next = allPursuits
-    .filter((p) => p.status !== 'done' && p.status !== 'archived' &&
-      p.dueAt !== null && p.dueAt > now && p.dueAt <= weekEnd)
+  const ids = advanceStrip(allPursuits, now).ids;
+  const open = allPursuits.filter((p) =>
+    p.status !== 'done' && p.status !== 'archived' && !ids.has(p.id));
+  const next = open.filter((p) => p.dueAt !== null && p.dueAt > end.getTime() && p.dueAt <= weekEnd)
     .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0));
-  const shown = next.slice(0, 3);
+  return {
+    week: next.length,
+    undated: open.filter((p) => p.dueAt === null).length,
+    next,
+  };
+}
+
+function todayBridgeMobile(): string {
+  const r = remainingMobile();
+  if (!r.week && !r.undated) return '';
+  const shown = r.next.slice(0, 3);
   return `<div class="m-bridge">
-    <div class="m-bridge-head"><span>接下来 7 天</span><span class="mono">${c.week} 件</span><button type="button" class="m-link" data-go="plan">查看计划 →</button></div>
+    <div class="m-bridge-head"><span>接下来 7 天</span><span class="mono">${r.week} 件</span><button type="button" class="m-link" data-go="plan">查看计划 →</button></div>
     ${shown.map((p) => `<button type="button" class="m-bridge-row" data-go="plan">
       <span class="when mono">${esc(dayLabel(p.dueAt))} ${esc(hhmm(p.dueAt))}</span>
       <span class="title">${esc(p.text)}</span>
       ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
     </button>`).join('')}
-    <div class="m-bridge-foot">${next.length > shown.length ? `还有 ${next.length - shown.length} 件 · ` : ''}${c.undated ? `${c.undated} 条没定时间` : '没有未定时间的条目'}</div>
+    <div class="m-bridge-foot">${r.next.length > shown.length ? `还有 ${r.next.length - shown.length} 件 · ` : ''}${r.undated ? `${r.undated} 条没定时间` : '没有未定时间的条目'}</div>
   </div>`;
 }
 
+const STRIP_NOTE_KEY = 'deskalarm.stripNote';
+
+function stripHtmlMobile(): string {
+  const now = serverNow();
+  const strip = advanceStrip(allPursuits, now);
+  if (!strip.all) return '';
+  const note = localStorage.getItem(STRIP_NOTE_KEY) === '1' ? '' : `
+    <div class="m-strip-note">已开工但今天不到期，今天不会提醒。<button type="button" id="m-strip-note-close">知道了×</button></div>`;
+  return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${note}${strip.shown.map((p) => `
+    <article class="entry strip" data-open="${esc(p.id)}">
+      <div class="entry-top"><span>${esc(advanceDueLabel(p, now))}</span>${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}</div>
+      <div class="txt">${esc(p.text)}</div>
+      ${p.steps.length ? `<div class="prog"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></div>` : ''}
+      <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">完成</button></div>
+    </article>`).join('')}
+    ${strip.more ? `<div class="m-strip-more">还有 ${strip.more} 条，去计划按日期查看 →</div>` : ''}`;
+}
+
 function todayTailMobile(): string {
-  const c = countsOf(allPursuits);
-  if (!c.week && !c.undated) return '';
+  const r = remainingMobile();
+  if (!r.week && !r.undated) return '';
   return `<div class="m-today-tail">
-    <span>${c.week ? `后面 7 天还有 ${c.week} 件` : ''}${c.week && c.undated ? ' · ' : ''}${c.undated ? `${c.undated} 条没定时间` : ''}</span>
+    <span>${r.week ? `后面 7 天还有 ${r.week} 件` : ''}${r.week && r.undated ? ' · ' : ''}${r.undated ? `${r.undated} 条没定时间` : ''}</span>
     <button type="button" class="m-link" data-go="plan">查看计划 →</button>
   </div>`;
 }
@@ -434,19 +472,34 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
             ? ['归档是空的', '已结束或超期自动归档的记录在这里。']
             : ['待办是空的', '点右下角 + 号写下第一件要推进的事。'];
     const bridge = kind === 'today' ? todayBridgeMobile() : '';
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText[0]}</b><div>${emptyText[1]}</div></div>${bridge}`;
+    const strip = kind === 'today' ? stripHtmlMobile() : '';
+    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText[0]}</b><div>${emptyText[1]}</div></div>${bridge}${strip}`;
+    if (kind === 'today') bindStripNote(box);
+    bindFollowButtons(box);
+    box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
+      el.onclick = () => openDetail(el.dataset.open!);
+    });
     return;
   }
   const cards = kind === 'plan' ? planCardsMobile() : '';
   const tail = kind === 'today' ? todayTailMobile() : '';
+  const strip = kind === 'today' ? stripHtmlMobile() : '';
   const groups = groupMobile(pursuits, kind);
   box.innerHTML = `${cards}${groups.map((g) => `
     ${g.title ? `<div class="m-group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="line"></span></div>` : ''}
-    ${g.items.map(entryHtml).join('')}`).join('')}${tail}`;
+    ${g.items.map(entryHtml).join('')}`).join('')}${strip}${tail}`;
+  if (kind === 'today') bindStripNote(box);
 
   bindFollowButtons(box);
   box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
     el.onclick = () => openDetail(el.dataset.open!);
+  });
+}
+
+function bindStripNote(root: HTMLElement) {
+  root.querySelector('#m-strip-note-close')?.addEventListener('click', () => {
+    localStorage.setItem(STRIP_NOTE_KEY, '1');
+    if (view === 'today') renderEntries('today');
   });
 }
 
@@ -603,6 +656,12 @@ function renderDetail() {
           </button>
           ${p.dueAt !== null ? `<button type="button" class="btn icon-btn ghost" id="d-due-clear" aria-label="清除截止">${ICO.close(16)}</button>` : ''}
         </div>
+        <h3 style="margin-top:14px">提前出现在今日</h3>
+        <select class="m-select" id="d-start-lead">
+          ${([['due', '只在截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在就开始']] as Array<[StartLead, string]>)
+            .map(([v, label]) => `<option value="${v}" ${p.startLead === v ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        <div class="set-val" style="margin-top:6px">不产生额外提醒；到期仍按原规则提醒。除「现在就开始」外都随截止时间移动。</div>
       </div>
 
       <div class="set-group">
@@ -691,6 +750,9 @@ function renderDetail() {
     });
   });
   host.querySelector('#d-due-clear')?.addEventListener('click', () => void patchPursuit(p, { dueAt: null }));
+  host.querySelector<HTMLSelectElement>('#d-start-lead')!.addEventListener('change', (ev) => {
+    void patchPursuit(p, { startLead: (ev.currentTarget as HTMLSelectElement).value as StartLead });
+  });
 
   host.querySelectorAll<HTMLInputElement>('[data-step]').forEach((box) => {
     box.onchange = () => {
@@ -1135,8 +1197,8 @@ async function refresh() {
     }
     const bp = document.getElementById('b-plan');
     if (bp) {
-      bp.hidden = c.week <= 0;
-      bp.textContent = c.week > 99 ? '99+' : String(c.week);
+      bp.hidden = c.todo <= 0;
+      bp.textContent = c.todo > 99 ? '99+' : String(c.todo);
     }
     if (view === 'today' || view === 'plan' || view === 'todo') {
       const kind = view === 'today' ? 'today' : view === 'plan' ? 'plan' : todoFilter;

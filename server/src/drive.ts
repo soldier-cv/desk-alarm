@@ -1,7 +1,7 @@
 import {
-  actionsFor, defaultDueMs, levelForStrength,
+  actionsFor, defaultDueMs, levelForStrength, startAtOf,
   type FollowupRequest, type FocusResult, type Importance, type Pursuit, type PursuitStatus,
-  type ReminderStrength,
+  type ReminderStrength, type StartLead,
 } from '../../shared/types.js';
 import { now, toDt, tx } from './db.js';
 import { hub } from './hub.js';
@@ -239,6 +239,10 @@ export async function followUp(
       break;
   }
 
+  const nextLead: StartLead =
+    (req.action === 'later' || req.action === 'smaller') &&
+    p.startLead !== 'now' && startAtOf(p) <= nowMs ? 'now' : p.startLead;
+
   await tx(async (q) => {
     const cur = await q.one<{ version: number }>(
       'SELECT version FROM pursuits WHERE id = $1 AND user_id = $2', [pursuitId, userId],
@@ -250,10 +254,10 @@ export async function followUp(
     await ackPendingForPursuit(q, pursuitId, req.action);
     const n = await q.run(
       `UPDATE pursuits
-          SET status = $2, due_at = $3, completed_at = $4,
+          SET status = $2, due_at = $3, completed_at = $4, start_lead = $5,
               last_activity_at = now(), updated_at = now(), version = version + 1
-        WHERE id = $1 AND user_id = $5 AND version = $6`,
-      [pursuitId, status, dueAt, completedAt, userId, req.version],
+        WHERE id = $1 AND user_id = $6 AND version = $7`,
+      [pursuitId, status, dueAt, completedAt, nextLead, userId, req.version],
     );
     if (n === 0) throw new Error('VERSION_CONFLICT');
     // UI 拆小编辑器提交全量步骤（带增删改），MCP/Agent 仍按追加语义处理
@@ -269,7 +273,10 @@ export async function decompose(
 ): Promise<Pursuit> {
   const p = await getPursuit(pursuitId, userId);
   if (!p) throw new Error('NOT_FOUND');
-  const dueAt = new Date(defaultDueMs(p.strength, now()));
+  const nowMs = now();
+  const dueAt = new Date(defaultDueMs(p.strength, nowMs));
+  const nextLead: StartLead =
+    p.startLead !== 'now' && startAtOf(p) <= nowMs ? 'now' : p.startLead;
   await tx(async (q) => {
     const cur = await q.one<{ id: string }>(
       'SELECT id FROM pursuits WHERE id = $1 AND user_id = $2', [pursuitId, userId],
@@ -277,9 +284,9 @@ export async function decompose(
     if (!cur) throw new Error('NOT_FOUND');
     await insertSteps(q, pursuitId, userId, texts);
     await q.run(
-      `UPDATE pursuits SET due_at = $3, last_activity_at = now(), updated_at = now(), version = version + 1
+      `UPDATE pursuits SET due_at = $3, start_lead = $4, last_activity_at = now(), updated_at = now(), version = version + 1
         WHERE id = $1 AND user_id = $2`,
-      [pursuitId, userId, dueAt],
+      [pursuitId, userId, dueAt, nextLead],
     );
   });
   return (await getPursuit(pursuitId, userId))!;

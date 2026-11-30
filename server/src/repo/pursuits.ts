@@ -1,7 +1,7 @@
 import {
   defaultDueMs, importanceForStrength, strengthOfImportance,
   type Commitment, type CreatePursuitRequest, type EntryKind, type Importance,
-  type Pursuit, type PursuitContext, type PursuitStatus, type RecurrenceRule,
+  type Pursuit, type PursuitContext, type PursuitStatus, type RecurrenceRule, type StartLead,
   type Step, type UpdatePursuitRequest,
 } from '../../../shared/types.js';
 import { one, rows, toDt, toMs, tx, type Tx } from '../db.js';
@@ -18,6 +18,7 @@ interface PursuitRow {
   project: string | null;
   importance: number;
   due_at: Date | null;
+  start_lead: string;
   recurrence: RecurrenceRule | null;
   context: PursuitContext | null;
   commitment: Commitment | null;
@@ -49,6 +50,7 @@ export function mapPursuit(row: any, steps: Step[], deviceIds: string[], nowMs: 
     strength: r.importance >= 3 ? 'strong' : 'weak',
     importance: r.importance as Importance,
     dueAt: toMs(r.due_at),
+    startLead: (r.start_lead as StartLead) ?? 'due',
     recurrence: r.recurrence ?? null,
     context: r.context ?? null,
     commitment: r.commitment ?? null,
@@ -140,9 +142,9 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
   const id = await tx(async (q) => {
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
-         (user_id, text, note, kind, url, path, project, importance, due_at,
+         (user_id, text, note, kind, url, path, project, importance, due_at, start_lead,
           recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id`,
       [userId,
        req.text.trim(),
@@ -153,6 +155,7 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
        req.project?.trim() || null,
        importance,
        dueAt,
+       req.startLead ?? 'due',
        req.recurrence ?? null,
        req.context ?? null,
        req.commitment ?? null,
@@ -174,9 +177,9 @@ export async function clonePursuit(id: string, userId: string): Promise<Pursuit 
   const newId = await tx(async (q) => {
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
-         (user_id, text, note, kind, url, path, project, importance, due_at,
+         (user_id, text, note, kind, url, path, project, importance, due_at, start_lead,
           recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,$10,$11,'active',$12)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,'due',$9,$10,$11,'active',$12)
        RETURNING id`,
       [userId, src.text, src.note, src.kind, src.url, src.path, src.project,
         src.importance, src.recurrence, src.context, src.commitment, src.source],
@@ -208,6 +211,7 @@ export async function updatePursuit(
     if (req.strength !== undefined) add('importance', importanceForStrength(req.strength));
     else if (req.importance !== undefined) add('importance', req.importance);
     if ('dueAt' in req) add('due_at', toDt(req.dueAt));
+    if ('startLead' in req) add('start_lead', req.startLead ?? 'due');
     if ('recurrence' in req) add('recurrence', req.recurrence);
     if ('context' in req) add('context', req.context);
     if ('commitment' in req) add('commitment', req.commitment);
