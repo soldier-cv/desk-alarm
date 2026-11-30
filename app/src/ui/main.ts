@@ -881,6 +881,13 @@ function todayBridge(): string {
   const r = remainingWeek();
   if (!r.week && !r.undated) return '';
   const shown = r.next.slice(0, 3);
+  const more = r.next.length - shown.length;
+  const foot = more > 0 || r.undated
+    ? `<div class="b-foot">
+        ${more > 0 ? `还有 ${more} 件` : ''}${more > 0 && r.undated ? ' · ' : ''}${r.undated ? `${r.undated} 条没定时间` : ''}
+        <button type="button" class="link" data-view="plan">${r.undated ? '去计划安排 →' : '查看计划 →'}</button>
+      </div>`
+    : '';
   return `<div class="bridge">
     <div class="b-head">
       <span>接下来 7 天</span><span class="b-cnt mono">${r.week} 件</span>
@@ -891,10 +898,7 @@ function todayBridge(): string {
       <span class="b-title">${esc(p.text)}</span>
       ${p.project ? `<span class="pchip">${esc(p.project)}</span>` : ''}
     </div>`).join('')}
-    <div class="b-foot">
-      ${r.next.length > shown.length ? `还有 ${r.next.length - shown.length} 件 · ` : ''}${r.undated ? `${r.undated} 条没定时间` : '没有未定时间的条目'}
-      <button type="button" class="link" data-view="plan">去安排 →</button>
-    </div>
+    ${foot}
   </div>`;
 }
 
@@ -962,6 +966,8 @@ function renderEditor() {
   const rf = ruleFields(p.recurrence);
   const ruleFieldsShown = fieldsFor(freq);
   const due = p.dueAt === null ? '未设截止' : `${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`;
+  const rawLead = (p as { startLead?: StartLead }).startLead;
+  const lead = rawLead ?? 'due';
   const secBtns: string[] = [];
   for (const a of (['later', 'smaller'] as FollowupAction[])) {
     if (actionsFor(p.status).includes(a)) {
@@ -1000,9 +1006,10 @@ function renderEditor() {
       <div class="fld"><label>提前出现在今日</label>
         <div class="seg">
           ${([['due', '截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在开始']] as Array<[StartLead, string]>)
-            .map(([v, label]) => `<button type="button" data-start-lead="${v}" class="${p.startLead === v ? 'on' : ''}">${label}</button>`).join('')}
+            .map(([v, label]) => `<button type="button" data-start-lead="${v}" class="${lead === v ? 'on' : ''}">${label}</button>`).join('')}
         </div>
         <div class="hint">不产生额外提醒；到期仍按原规则提醒。除「现在开始」外都随截止时间移动；「现在开始」固定在创建时刻。</div>
+        ${rawLead === undefined ? '<div class="hint">当前服务端未返回这个字段，保存不会生效；请先更新服务端。</div>' : ''}
       </div>
 
       <div class="fld"><label>步骤清单${p.steps.length ? `（${p.steps.filter((s) => s.state === 'done').length}/${p.steps.length}）` : ''}</label>

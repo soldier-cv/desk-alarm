@@ -427,7 +427,7 @@ function todayBridgeMobile(): string {
       <span class="title">${esc(p.text)}</span>
       ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
     </button>`).join('')}
-    <div class="m-bridge-foot">${r.next.length > shown.length ? `还有 ${r.next.length - shown.length} 件 · ` : ''}${r.undated ? `${r.undated} 条没定时间` : '没有未定时间的条目'}</div>
+    ${(r.next.length > shown.length || r.undated) ? `<div class="m-bridge-foot">${r.next.length > shown.length ? `还有 ${r.next.length - shown.length} 件` : ''}${r.next.length > shown.length && r.undated ? ' · ' : ''}${r.undated ? `${r.undated} 条没定时间` : ''}</div>` : ''}
   </div>`;
 }
 
@@ -623,6 +623,8 @@ function renderDetail() {
   const rf = ruleFields(p.recurrence);
   const pickedDays = selectedWeekdays(rf.byWeekday);
   const dueText = p.dueAt === null ? '未设截止' : `${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`;
+  const rawLead = (p as { startLead?: StartLead }).startLead;
+  const lead = rawLead ?? 'due';
 
   host.innerHTML = `
   <div class="detail-wrap">
@@ -659,9 +661,10 @@ function renderDetail() {
         <h3 style="margin-top:14px">提前出现在今日</h3>
         <select class="m-select" id="d-start-lead">
           ${([['due', '只在截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在就开始']] as Array<[StartLead, string]>)
-            .map(([v, label]) => `<option value="${v}" ${p.startLead === v ? 'selected' : ''}>${label}</option>`).join('')}
+            .map(([v, label]) => `<option value="${v}" ${lead === v ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
         <div class="set-val" style="margin-top:6px">不产生额外提醒；到期仍按原规则提醒。除「现在就开始」外都随截止时间移动。</div>
+        ${rawLead === undefined ? '<div class="set-val" style="margin-top:4px">当前服务端未返回这个字段，保存不会生效；请先更新服务端。</div>' : ''}
       </div>
 
       <div class="set-group">
