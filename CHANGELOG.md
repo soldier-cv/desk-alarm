@@ -10,12 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ### Changed
 - 本地 Docker Compose 覆盖层为 Postgres 补充 CPU / 内存限制与 json-file 日志滚动（生产 API 服务此前已有限制，本次不改）。
 
-## [Unreleased]
+## [v2.2.2] - 2026-11-30
 
 ### Removed
 - 侧栏「快速记」Extended FAB 移除：各主视图已有内嵌「记一条」输入条；全局快捷键与托盘菜单的快速记入口保留。
 
 ### Fixed
+- 安卓端应用内更新失败时不再显示 `安装失败：[object Object]`：Tauri 移动端插件返回的是带 `message` 的对象，现提取真实错误；未授予「安装未知应用」权限时正确提示去授权。
 - 快速记弹窗去掉窗口边缘那圈 1px 灰色描边（原本与 Tauri 阴影叠成双层框），只保留圆角与投影。
 
 ## [v2.2.1] - 2026-11-28

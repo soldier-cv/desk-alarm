@@ -50,7 +50,19 @@ function esc(s: string): string {
     c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'
   ));
 }
-function msgOf(e: unknown): string { return e instanceof Error ? e.message : String(e); }
+function msgOf(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === 'string') return e;
+  if (e && typeof e === 'object') {
+    const o = e as Record<string, unknown>;
+    for (const k of ['message', 'msg', 'error']) {
+      const v = o[k];
+      if (typeof v === 'string' && v) return v;
+    }
+    try { return JSON.stringify(e); } catch { return String(e); }
+  }
+  return String(e);
+}
 
 function lastResult(): UpdateResult | null {
   try { return JSON.parse(localStorage.getItem(UPDATE_RESULT_KEY) ?? 'null') as UpdateResult | null; }
