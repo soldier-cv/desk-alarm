@@ -58,6 +58,10 @@ L1–L5 用「停滞多久」当主时钟，导致用户明明写了截止时间
 - Settings 删除 `escalateAfterMs`、`dailyStrongBudget`，新增 `archiveAfterDays`。
 - 移除已无实际作用的 `pursuits.nature`（一次性/项目）及 `MyStats.byNature`：`schema.pg.sql` 附带幂等 `ALTER TABLE pursuits DROP COLUMN IF EXISTS nature`，老库升级启动自动清理；服务端静默忽略旧客户端请求体可能附带的 `nature` 字段。
 
+## 展示层补充
+
+`pursuits.project` 与「计划」视图只做展示分组和周汇总，不参与调度、不产生 nudge；周摘要的字段与移动端省电策略见 `docs/plan-view.md`。
+
 ## 投递保证
 
 设备离线时 nudge 留在 `pending`，调度器按重试间隔重试；重连后 `welcome.missed` 补发。没有任何在线设备时**不得**标记 delivered，否则该条永久丢失。

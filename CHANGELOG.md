@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [Unreleased]
+
+### Added
+- 新增「计划」视图：从今天起按 已逾期 / 今天 / 明天 / 本周 / 下周 / 以后 / 未定 分组，顶部汇总各项目的下一个节点与完成进度。
+- 条目新增展示用 `project` 字段（桌面详情、移动端详情与 MCP 均可填写），只用于计划页汇总，不参与调度、不额外提醒。
+- 今日空态列出未来 7 天的数量和最近节点，一键进计划；非空时在列表底部留一行轻量入口。
+- 快速记保存后回执写明排到哪天，并给出「查看」入口，不再只有一闪而过的提示。
+- 服务端每周一 `focusAtMin` 广播一次 `pursuit.weekly_plan` 摘要（未来 7 天节点数、未定条数、项目下一个节点），桌面与 Android 各发一条弱通知。
+
+### Changed
+- Android 省电：页面隐藏时让出 WebView 的 WS（后台由原生常驻服务投递）；WebView 与 Kotlin 服务的心跳从 20 秒放宽到 60 秒，OkHttp ping 同步放宽；列表临近度重绘只在可见时运行，没有 1 小时内到点的条目时降到 60 秒。
+- 客户端刷新改为一次拉取 `/pursuits`，计数与列表从同一份数据计算，移动端刷新不再发两个全量请求。
+- 桌面端与 Android 的「全部待办」分组改为与计划一致的时间段；今日只保留「已逾期 / 今天到期」。
+
 ## [v2.2.3] - 2026-11-30
 
 ### Changed

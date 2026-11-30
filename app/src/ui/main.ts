@@ -9,8 +9,10 @@ import {
   ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
   hhmm, hostOf, importanceForStrength, lateBy, levelForStrength, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized,
   parseInput, probeServer, saveConfig, serverNow, staleLabel, switchServer,
-  versionOf, warmthOf, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions,
+  versionOf, warmthOf, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
+  filterForView, countsOf,
   type CountsResult, type Device, type Followup, type FollowupAction, type FocusResult,
+  type PursuitGroup,
   type MyStats, type Pursuit, type PursuitStatus, type PursuitView,
   type ReminderStrength, type ServerMessage, type Settings, type StepEdit, type StepState,
 } from '../api';
@@ -73,6 +75,7 @@ type View = PursuitView | 'mystats' | 'dashboard' | 'tokens' | 'settings';
 
 const VIEWS: Record<View, { title: string; sub: string }> = {
   today: { title: '今日待办', sub: '今天到期或已逾期，按截止时间从近到远' },
+  plan: { title: '计划', sub: '从今天起的时间轴；项目只做汇总，不额外提醒' },
   todo: { title: '全部待办', sub: '所有未完成的推进项' },
   done: { title: '已完成', sub: '已推进收尾的事项' },
   archived: { title: '已归档', sub: '主动结束或超期自动归档的事项' },
@@ -88,6 +91,7 @@ const RAIL_KEY = 'deskalarm.rail';
 const state = {
   view: 'today' as View,
   focus: null as FocusResult | null,
+  all: [] as Pursuit[],
   pursuits: [] as Pursuit[],
   followups: [] as Followup[],
   devices: [] as Device[],
@@ -553,7 +557,7 @@ function renderShell() {
   cap.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') void submitCapture(cap.value); });
   $<HTMLButtonElement>('#cap-go')!.onclick = () => void submitCapture(cap.value);
 
-  document.querySelector('.sidebar')!.addEventListener('click', (ev) => {
+  document.addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-view]');
     if (b) setView(b.dataset.view as View);
   });
@@ -604,7 +608,7 @@ function renderUpdateBadge() {
 onUpdateChange(renderUpdateBadge);
 
 let flashTimer: number | null = null;
-function flash(text: string) {
+function flash(text: string, go?: View) {
   let el = document.querySelector<HTMLElement>('#flash');
   if (!el) {
     el = document.createElement('div');
@@ -612,10 +616,10 @@ function flash(text: string) {
     el.className = 'flash';
     document.body.appendChild(el);
   }
-  el.textContent = text;
+  el.innerHTML = `<span>${esc(text)}</span>${go ? `<button type="button" class="link" data-view="${go}">查看 →</button>` : ''}`;
   el.classList.add('on');
   if (flashTimer !== null) clearTimeout(flashTimer);
-  flashTimer = window.setTimeout(() => el?.classList.remove('on'), 4500);
+  flashTimer = window.setTimeout(() => el?.classList.remove('on'), go ? 8000 : 4500);
 }
 
 function msgOf(e: unknown): string {
@@ -667,9 +671,10 @@ function countAll(): number {
 }
 
 function renderSidebar() {
-  const overdueCount = state.pursuits.filter((p) => p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt <= serverNow()).length;
+  const overdueCount = state.all.filter((p) => p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt <= serverNow()).length;
   const nav: Array<[View, string, string, number, boolean]> = [
     ['today', '今日待办', ICO.today(19), state.counts?.today ?? 0, overdueCount > 0],
+    ['plan', '计划', ICO.plan(19), state.counts?.todo ?? 0, false],
     ['todo', '全部待办', ICO.todo(19), state.counts?.todo ?? 0, false],
     ['mystats', '推进看板', ICO.stats(19), 0, false],
     ['done', '已完成', ICO.done(19), countOf('done'), false],
@@ -744,33 +749,73 @@ function rowHtml(p: Pursuit): string {
   </div>`;
 }
 
-function groupPursuits(list: Pursuit[]): Array<{ title: string; hot?: boolean; items: Pursuit[] }> {
-  if (state.view === 'done' || state.view === 'archived') {
-    return [{ title: '', items: list }];
-  }
+function groupPursuits(list: Pursuit[]): PursuitGroup[] {
+  if (state.view === 'done' || state.view === 'archived') return [{ title: '', items: list }];
+  return groupForView(list, state.view === 'plan' || state.view === 'todo' ? 'plan' : 'today');
+}
+
+function projectCards(list: Pursuit[]): string {
   const now = serverNow();
-  const endToday = new Date(now);
-  endToday.setHours(23, 59, 59, 999);
-  const endTomorrow = new Date(endToday.getTime() + 86_400_000);
-
-  const over: Pursuit[] = [];
-  const today: Pursuit[] = [];
-  const tomorrow: Pursuit[] = [];
-  const later: Pursuit[] = [];
-
+  const map = new Map<string, { name: string; total: number; done: number; nextDueAt: number | null }>();
   for (const p of list) {
-    if (p.dueAt !== null && p.dueAt <= now) over.push(p);
-    else if (p.dueAt !== null && p.dueAt <= endToday.getTime()) today.push(p);
-    else if (p.dueAt !== null && p.dueAt <= endTomorrow.getTime()) tomorrow.push(p);
-    else later.push(p);
+    const name = p.project?.trim();
+    if (!name) continue;
+    const row = map.get(name) ?? { name, total: 0, done: 0, nextDueAt: null };
+    row.total++;
+    if (p.status === 'done') row.done++;
+    if (p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt > now) {
+      row.nextDueAt = row.nextDueAt === null ? p.dueAt : Math.min(row.nextDueAt, p.dueAt);
+    }
+    map.set(name, row);
   }
+  const rows = [...map.values()]
+    .sort((a, b) => (a.nextDueAt ?? Infinity) - (b.nextDueAt ?? Infinity) || b.total - a.total)
+    .slice(0, 4);
+  if (!rows.length) return '';
+  return `<div class="projects">${rows.map((r) => `
+    <div class="pcard">
+      <div class="p-top"><span class="p-name">${esc(r.name)}</span><span class="p-frac mono">${r.done}/${r.total}</span></div>
+      <div class="p-bar"><i style="width:${r.total ? Math.round((r.done / r.total) * 100) : 0}%"></i></div>
+      <div class="p-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 <b>${esc(dayLabel(r.nextDueAt))} ${hhmm(r.nextDueAt)}</b>`}</div>
+    </div>`).join('')}</div>`;
+}
 
-  const out: Array<{ title: string; hot?: boolean; items: Pursuit[] }> = [];
-  if (over.length) out.push({ title: '已逾期 · 待处理', hot: true, items: over });
-  if (today.length) out.push({ title: '今天到期', items: today });
-  if (tomorrow.length) out.push({ title: '明天', items: tomorrow });
-  if (later.length) out.push({ title: '更晚或未设截止', items: later });
-  return out;
+function todayBridge(): string {
+  const c = state.counts;
+  if (!c || (!c.week && !c.undated)) return '';
+  const now = serverNow();
+  const end = new Date(now);
+  end.setHours(23, 59, 59, 999);
+  const weekEnd = end.getTime() + 7 * 86_400_000;
+  const next = state.all
+    .filter((p) => p.status !== 'done' && p.status !== 'archived' &&
+      p.dueAt !== null && p.dueAt > now && p.dueAt <= weekEnd)
+    .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0));
+  const shown = next.slice(0, 3);
+  return `<div class="bridge">
+    <div class="b-head">
+      <span>接下来 7 天</span><span class="b-cnt mono">${c.week} 件</span>
+      <button type="button" class="link" data-view="plan">查看计划 →</button>
+    </div>
+    ${shown.map((p) => `<div class="b-row">
+      <span class="b-when mono">${esc(dayLabel(p.dueAt))} ${esc(hhmm(p.dueAt))}</span>
+      <span class="b-title">${esc(p.text)}</span>
+      ${p.project ? `<span class="pchip">${esc(p.project)}</span>` : ''}
+    </div>`).join('')}
+    <div class="b-foot">
+      ${next.length > shown.length ? `还有 ${next.length - shown.length} 件 · ` : ''}${c.undated ? `${c.undated} 条没定时间` : '没有未定时间的条目'}
+      <button type="button" class="link" data-view="plan">去安排 →</button>
+    </div>
+  </div>`;
+}
+
+function todayTail(): string {
+  const c = state.counts;
+  if (!c || (!c.week && !c.undated)) return '';
+  return `<div class="b-foot today-tail">
+    ${c.week ? `后面 7 天还有 ${c.week} 件` : ''}${c.week && c.undated ? ' · ' : ''}${c.undated ? `${c.undated} 条没定时间` : ''}
+    <button type="button" class="link" data-view="plan">查看计划 →</button>
+  </div>`;
 }
 
 function renderList() {
@@ -781,21 +826,25 @@ function renderList() {
   if (state.view === 'mystats') { renderStatsView(box); return; }
 
   const emptyCopy: Partial<Record<View, [string, string, string]>> = {
-    today: [ICO.today(24), '今天很清静', '今天到期或已逾期的推进项会出现在这里。'],
+    today: [ICO.today(24), '今天没有到期', '今天到期或已逾期的推进项会出现在这里。'],
+    plan: [ICO.plan(24), '还没有要安排的事', '在上方输入框写一句话，带时间就会排进时间轴。'],
     todo: [ICO.todo(24), '待办是空的', '在上方输入框写一句话，回车立刻开始推进。'],
     done: [ICO.done(24), '还没有已完成的事项', '推完的每一件事都会沉淀在这里。'],
     archived: [ICO.archive(24), '归档是空的', '主动结束或超期自动归档的条目会放在这里。'],
   };
   if (!state.pursuits.length) {
     const [ico, title, detail] = emptyCopy[state.view] ?? [ICO.todo(24), '空的', ''];
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b><p>${detail}</p></div>`;
+    const bridge = state.view === 'today' ? todayBridge() : '';
+    box.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b><p>${detail}</p></div>${bridge}`;
     return;
   }
 
+  const cards = state.view === 'plan' ? projectCards(state.all) : '';
   const groups = groupPursuits(state.pursuits);
-  box.innerHTML = groups.map((g) => `
+  const tail = state.view === 'today' ? todayTail() : '';
+  box.innerHTML = `${cards}${groups.map((g) => `
     ${g.title ? `<div class="group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="g-cnt">${g.items.length}</span><span class="line"></span></div>` : ''}
-    ${g.items.map(rowHtml).join('')}`).join('');
+    ${g.items.map(rowHtml).join('')}`).join('')}${tail}`;
 }
 
 /* ------------------------------------------------------------ 动态详情面板 */
@@ -838,6 +887,10 @@ function renderEditor() {
     <div class="ed-body">
       <div class="fld"><label for="f-text">事项内容</label>
         <textarea class="ed-title-input" id="f-text" rows="2">${esc(p.text)}</textarea></div>
+
+      <div class="fld"><label for="f-project">项目 / 轨道 <span class="hint-inline">只用于计划页汇总，不额外提醒</span></label>
+        <input class="input" id="f-project" list="project-list" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修" autocomplete="off">
+        <datalist id="project-list">${[...new Set(state.all.map((x) => x.project?.trim()).filter(Boolean))].map((n) => `<option value="${esc(n!)}"></option>`).join('')}</datalist></div>
 
       <div class="fld"><label>提醒类型</label>
         <div class="seg">
@@ -1210,7 +1263,7 @@ function testFollowup(strength: 'strong' | 'weak') {
   const id = `test-${strength}-${now}`;
   const fake: Pursuit = {
     id, userId: '', text: `${strength === 'strong' ? '强' : '弱'}提醒测试：核对今日核心交付物`,
-    note: '这是本地模拟测试，不会修改服务端任何记录。', kind: 'text', url: null, path: null,
+    note: '这是本地模拟测试，不会修改服务端任何记录。', kind: 'text', url: null, path: null, project: null,
     strength, importance: importanceForStrength(strength), dueAt: now,
     recurrence: null, context: null, commitment: null,
     status: 'active', importanceSort: 0, version: 1, createdAt: now, updatedAt: now,
@@ -1541,31 +1594,30 @@ let refreshGen = 0;
 async function refresh() {
   const gen = ++refreshGen;
   const view = state.view;
-  const [counts, focus] = await Promise.all([
-    api.counts().catch(() => null),
+  const [allRes, focus] = await Promise.all([
+    api.allPursuits().then((all) => ({ all })).catch((err: unknown) => ({ err })),
     api.focus().catch(() => null),
   ]);
   if (gen !== refreshGen) return;
-  if (counts) state.counts = counts;
+  if ('err' in allRes) {
+    if (allRes.err instanceof ApiError && allRes.err.status === 401) {
+      clearToken();
+      location.reload();
+    }
+    return;
+  }
+  state.all = allRes.all;
+  state.counts = countsOf(allRes.all);
   if (focus) state.focus = focus;
 
   if (view === 'settings' || view === 'mystats' || view === 'dashboard' || view === 'tokens') {
     renderAll();
     return;
   }
-  try {
-    const r = await api.pursuits(view as PursuitView);
-    if (gen !== refreshGen || state.view !== view) return;
-    state.pursuits = [...r.pursuits].sort((a, b) =>
-      (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
-    if (state.selected && !findPursuit(state.selected)) state.selected = null;
-    renderAll();
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      location.reload();
-    }
-  }
+  state.pursuits = [...filterForView(state.all, view as PursuitView)].sort((a, b) =>
+    (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
+  if (state.selected && !findPursuit(state.selected)) state.selected = null;
+  renderAll();
 }
 
 async function submitCapture(raw: string) {
@@ -1573,7 +1625,7 @@ async function submitCapture(raw: string) {
   if (!text) return;
   const p = parseInput(text);
   try {
-    await api.create({
+    const { pursuit } = await api.create({
       text,
       kind: p.kind,
       url: p.kind === 'link' ? text : null,
@@ -1588,7 +1640,12 @@ async function submitCapture(raw: string) {
       b.classList.toggle('on', b.dataset.strength === 'weak');
       b.classList.remove('hot');
     });
-    flash(p.remindAt ? '已记下并设好截止' : '已记入待办');
+    const due = pursuit?.dueAt ?? p.remindAt;
+    const end = new Date(serverNow());
+    end.setHours(23, 59, 59, 999);
+    const inToday = due !== null && due <= end.getTime();
+    const when = due === null ? '' : ` · 排到 ${dayLabel(due)} ${hhmm(due)}`;
+    flash(`已保存「${text.slice(0, 18)}」${when}`, inToday ? undefined : 'plan');
     void refresh();
   } catch (e) {
     flash('保存失败：' + msgOf(e));
@@ -1820,10 +1877,10 @@ function onEditorKeydown(ev: KeyboardEvent) {
 function onEditorInput(ev: Event) {
   const t = ev.target as HTMLInputElement | HTMLTextAreaElement;
   const p = findPursuit(state.selected);
-  if (!p || (t.id !== 'f-text' && t.id !== 'f-note')) return;
+  if (!p || (t.id !== 'f-text' && t.id !== 'f-note' && t.id !== 'f-project')) return;
   const id = p.id;
   const value = t.value;
-  const key = t.id === 'f-text' ? 'text' : 'note';
+  const key = t.id === 'f-text' ? 'text' : t.id === 'f-note' ? 'note' : 'project';
   const badge = document.getElementById('ed-saved');
   if (badge) badge.textContent = '保存中…';
   const w = window as unknown as Record<string, number>;
@@ -1831,7 +1888,8 @@ function onEditorInput(ev: Event) {
   w.__pursuitDeb = window.setTimeout(() => {
     const cur = findPursuit(id);
     if (!cur) return;
-    void api.update(id, { [key]: key === 'note' ? (value || null) : value, version: versionOf(cur) })
+    const payload = key === 'text' ? value : value.trim() || null;
+    void api.update(id, { [key]: payload, version: versionOf(cur) })
       .then(() => {
         const b = document.getElementById('ed-saved');
         if (b) b.textContent = '已保存';
@@ -2021,7 +2079,7 @@ function boot() {
 
   renderUpdateBadge();
   tickUrgency();
-  window.setInterval(tickUrgency, 20_000);
+  window.setInterval(() => { if (!document.hidden) tickUrgency(); }, 20_000);
 }
 
 function applyDevices(devices: Device[]) {
@@ -2071,6 +2129,12 @@ function onRealtime(msg: ServerMessage) {
       notifyWeakDigest(msg.count, msg.oldestDueAt, msg.sample);
       void refresh();
       break;
+    case 'pursuit.weekly_plan': {
+      const body = `未来 7 天 ${msg.next7d} 件${msg.undated ? ` · ${msg.undated} 条没定时间` : ''}`;
+      ringPing({ title: '本周计划', body });
+      flash(`${body} · 去计划里安排`, 'plan');
+      break;
+    }
     case 'devices.changed':
       applyDevices(msg.devices);
       break;

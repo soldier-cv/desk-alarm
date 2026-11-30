@@ -88,6 +88,16 @@ export async function saveSettings(userId: string, patch: Partial<Settings>): Pr
 /** 旧路由还在用；新代码一律用 saveSettings */
 export const patchSettings = saveSettings;
 
+/** 周摘要按周去重，落在 settings 表里，重启后不会重复广播 */
+export async function claimWeeklyPlan(userId: string, weekKey: number): Promise<boolean> {
+  const n = await run(
+    `INSERT INTO settings (user_id, key, value) VALUES ($1, $2, '1')
+     ON CONFLICT (user_id, key) DO NOTHING`,
+    [userId, `weeklyPlan:${weekKey}`],
+  );
+  return n > 0;
+}
+
 export function clearSettingsCache(userId?: string) {
   if (userId) cache.delete(userId);
   else cache.clear();

@@ -1,13 +1,13 @@
 /**
- * Android 端 M3 界面：默认首页「今日」+ 4 Tab 导航（今日 / 待办 / 看板 / 设置）+ 全局 FAB 随手记 Sheet。
+ * Android 端 M3 界面：默认首页「今日」+ 5 Tab 导航（今日 / 计划 / 待办 / 看板 / 设置）+ 全局 FAB 随手记 Sheet。
  */
 import { invoke } from '@tauri-apps/api/core';
 import { initUpdater, openAbout } from '../about';
 import {
   ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
   hhmm, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized, parseInput, probeServer, saveConfig,
-  serverNow, staleLabel, switchServer, versionOf, warmthOf,
-  FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions,
+  serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
+  FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
   type ClientPlatform, type Followup, type FollowupAction, type MyStats,
   type Pursuit, type PursuitStatus, type ReminderStrength,
   type ServerMessage, type Settings, type StepEdit, type StepState,
@@ -23,7 +23,7 @@ import '../styles-mobile.css';
 const app = document.getElementById('app')!;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
-type Tab = 'today' | 'todo' | 'stats' | 'settings';
+type Tab = 'today' | 'plan' | 'todo' | 'stats' | 'settings';
 type View = Tab | 'detail';
 type TodoFilter = 'todo' | 'done' | 'archived';
 
@@ -32,6 +32,8 @@ let view: View = 'today';
 let lastTab: Tab = 'today';
 let todoFilter: TodoFilter = 'todo';
 let rt: Realtime | null = null;
+let nativePush = false;
+let allPursuits: Pursuit[] = [];
 let pursuits: Pursuit[] = [];
 let followups: Followup[] = [];
 let todayCount = 0;
@@ -105,6 +107,7 @@ function toast(msg: string) {
 
 const TAB_TITLE: Record<Tab, string> = {
   today: '今日待办',
+  plan: '计划',
   todo: '全部待办',
   stats: '推进看板',
   settings: '设置',
@@ -121,6 +124,7 @@ function shell(): string {
     <button type="button" class="btn icon-btn" id="m-theme" aria-label="切换主题">${curTheme === 'dark' ? ICO.sun(20) : ICO.moon(20)}</button>
   </header>
   <section class="m-view" id="v-today"></section>
+  <section class="m-view" id="v-plan"></section>
   <section class="m-view" id="v-todo"></section>
   <section class="m-view" id="v-stats"></section>
   <section class="m-view" id="v-settings"></section>
@@ -130,6 +134,10 @@ function shell(): string {
     <button type="button" data-tab="today" class="on">
       <span class="nav-pill">${ICO.today(22)}<span class="nav-badge" id="b-today" hidden></span></span>
       <span>今日</span>
+    </button>
+    <button type="button" data-tab="plan">
+      <span class="nav-pill">${ICO.plan(22)}<span class="nav-badge" id="b-plan" hidden></span></span>
+      <span>计划</span>
     </button>
     <button type="button" data-tab="todo">
       <span class="nav-pill">${ICO.todo(22)}</span>
@@ -166,6 +174,7 @@ function setView(v: View) {
   document.getElementById(`v-${v}`)?.classList.add('on');
 
   if (v === 'today') { renderTodayShell(); void loadList('today'); }
+  if (v === 'plan') { renderPlanShell(); void loadList('plan'); }
   if (v === 'todo') { renderTodoShell(); void loadList(todoFilter); }
   if (v === 'stats') void renderMobileStats();
   if (v === 'settings') renderSettings();
@@ -260,7 +269,7 @@ function openCaptureSheet() {
     if (!text) { toast('先写点什么'); return; }
     const p = parseInput(text);
     try {
-      await api.create({
+      const { pursuit } = await api.create({
         text, kind: p.kind,
         url: p.kind === 'link' ? text : null,
         path: p.kind === 'path' ? text : null,
@@ -268,7 +277,13 @@ function openCaptureSheet() {
         strength,
       });
       close();
-      toast(p.remindAt !== null ? '已记下并设好截止' : '已存进待办');
+      const due = pursuit?.dueAt ?? p.remindAt;
+      const end = new Date(serverNow());
+      end.setHours(23, 59, 59, 999);
+      const inToday = due !== null && due <= end.getTime();
+      toast(due === null
+        ? '已存进待办'
+        : `已保存 · 排到 ${dayLabel(due)} ${hhmm(due)}${inToday ? '' : ' · 在计划查看'}`);
       void refresh();
     } catch (e) {
       toast('保存失败：' + msgOf(e));
@@ -285,6 +300,13 @@ function renderTodayShell() {
   const host = document.getElementById('v-today')!;
   if (!host.querySelector('#today-scroll')) {
     host.innerHTML = '<div class="list-scroll" id="today-scroll"></div>';
+  }
+}
+
+function renderPlanShell() {
+  const host = document.getElementById('v-plan')!;
+  if (!host.querySelector('#plan-scroll')) {
+    host.innerHTML = '<div class="list-scroll" id="plan-scroll"></div>';
   }
 }
 
@@ -319,6 +341,7 @@ function entryHtml(p: Pursuit): string {
     <div class="entry-top">
       ${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
       <span>${esc(dueLabel(p))} · ${esc(staleLabel(p))}</span>
+      ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
       ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}
       ${total ? `<span class="step-pill">${done}/${total}</span>` : ''}
     </div>
@@ -334,39 +357,92 @@ function entryHtml(p: Pursuit): string {
   </article>`;
 }
 
-function groupMobile(list: Pursuit[], kind: 'today' | TodoFilter): Array<{ title: string; hot?: boolean; items: Pursuit[] }> {
+function groupMobile(list: Pursuit[], kind: 'today' | 'plan' | TodoFilter): Array<{ title: string; hot?: boolean; items: Pursuit[] }> {
   if (kind === 'done' || kind === 'archived') return [{ title: '', items: list }];
-  const now = serverNow();
-  const endToday = new Date(now);
-  endToday.setHours(23, 59, 59, 999);
-  const over = list.filter((p) => p.dueAt !== null && p.dueAt <= now);
-  const today = list.filter((p) => p.dueAt !== null && p.dueAt > now && p.dueAt <= endToday.getTime());
-  const later = list.filter((p) => p.dueAt === null || p.dueAt > endToday.getTime());
-  const out: Array<{ title: string; hot?: boolean; items: Pursuit[] }> = [];
-  if (over.length) out.push({ title: `已逾期 · ${over.length}`, hot: true, items: over });
-  if (today.length) out.push({ title: `今天到期 · ${today.length}`, items: today });
-  if (later.length) out.push({ title: `后续或未设截止 · ${later.length}`, items: later });
-  return out;
+  return groupForView(list, kind === 'today' ? 'today' : 'plan');
 }
 
-function renderEntries(kind: 'today' | TodoFilter) {
-  const box = document.getElementById(kind === 'today' ? 'today-scroll' : 'todo-scroll');
+function planCardsMobile(): string {
+  const now = serverNow();
+  const map = new Map<string, { name: string; total: number; done: number; nextDueAt: number | null }>();
+  for (const p of allPursuits) {
+    const name = p.project?.trim();
+    if (!name) continue;
+    const row = map.get(name) ?? { name, total: 0, done: 0, nextDueAt: null };
+    row.total++;
+    if (p.status === 'done') row.done++;
+    if (p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt > now) {
+      row.nextDueAt = row.nextDueAt === null ? p.dueAt : Math.min(row.nextDueAt, p.dueAt);
+    }
+    map.set(name, row);
+  }
+  const rows = [...map.values()]
+    .sort((a, b) => (a.nextDueAt ?? Infinity) - (b.nextDueAt ?? Infinity) || b.total - a.total)
+    .slice(0, 4);
+  if (!rows.length) return '';
+  return `<div class="m-project-cards">${rows.map((r) => `
+    <div class="m-project-card">
+      <div class="m-project-top"><b>${esc(r.name)}</b><span class="mono">${r.done}/${r.total}</span></div>
+      <div class="m-project-bar"><i style="width:${r.total ? Math.round((r.done / r.total) * 100) : 0}%"></i></div>
+      <div class="m-project-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 ${esc(dayLabel(r.nextDueAt))} ${esc(hhmm(r.nextDueAt))}`}</div>
+    </div>`).join('')}</div>`;
+}
+
+function todayBridgeMobile(): string {
+  const c = countsOf(allPursuits);
+  if (!c.week && !c.undated) return '';
+  const now = serverNow();
+  const end = new Date(now);
+  end.setHours(23, 59, 59, 999);
+  const weekEnd = end.getTime() + 7 * 86_400_000;
+  const next = allPursuits
+    .filter((p) => p.status !== 'done' && p.status !== 'archived' &&
+      p.dueAt !== null && p.dueAt > now && p.dueAt <= weekEnd)
+    .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0));
+  const shown = next.slice(0, 3);
+  return `<div class="m-bridge">
+    <div class="m-bridge-head"><span>接下来 7 天</span><span class="mono">${c.week} 件</span><button type="button" class="m-link" data-go="plan">查看计划 →</button></div>
+    ${shown.map((p) => `<button type="button" class="m-bridge-row" data-go="plan">
+      <span class="when mono">${esc(dayLabel(p.dueAt))} ${esc(hhmm(p.dueAt))}</span>
+      <span class="title">${esc(p.text)}</span>
+      ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
+    </button>`).join('')}
+    <div class="m-bridge-foot">${next.length > shown.length ? `还有 ${next.length - shown.length} 件 · ` : ''}${c.undated ? `${c.undated} 条没定时间` : '没有未定时间的条目'}</div>
+  </div>`;
+}
+
+function todayTailMobile(): string {
+  const c = countsOf(allPursuits);
+  if (!c.week && !c.undated) return '';
+  return `<div class="m-today-tail">
+    <span>${c.week ? `后面 7 天还有 ${c.week} 件` : ''}${c.week && c.undated ? ' · ' : ''}${c.undated ? `${c.undated} 条没定时间` : ''}</span>
+    <button type="button" class="m-link" data-go="plan">查看计划 →</button>
+  </div>`;
+}
+
+function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
+  const box = document.getElementById(kind === 'today' ? 'today-scroll' : kind === 'plan' ? 'plan-scroll' : 'todo-scroll');
   if (!box) return;
   if (!pursuits.length) {
     const emptyText = kind === 'today'
-      ? ['今天没有待办', '点右下角 + 号随手记一条吧。']
-      : kind === 'done'
-        ? ['还没有已完成项', '推完的事项会沉淀在这里。']
-        : kind === 'archived'
-          ? ['归档是空的', '已结束或超期自动归档的记录在这里。']
-          : ['待办是空的', '点右下角 + 号写下第一件要推进的事。'];
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText[0]}</b><div>${emptyText[1]}</div></div>`;
+      ? ['今天没有到期', '点右下角 + 号随手记一条吧。']
+      : kind === 'plan'
+        ? ['还没有要安排的事', '带时间记一条，就会排进这条时间轴。']
+        : kind === 'done'
+          ? ['还没有已完成项', '推完的事项会沉淀在这里。']
+          : kind === 'archived'
+            ? ['归档是空的', '已结束或超期自动归档的记录在这里。']
+            : ['待办是空的', '点右下角 + 号写下第一件要推进的事。'];
+    const bridge = kind === 'today' ? todayBridgeMobile() : '';
+    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText[0]}</b><div>${emptyText[1]}</div></div>${bridge}`;
     return;
   }
+  const cards = kind === 'plan' ? planCardsMobile() : '';
+  const tail = kind === 'today' ? todayTailMobile() : '';
   const groups = groupMobile(pursuits, kind);
-  box.innerHTML = groups.map((g) => `
+  box.innerHTML = `${cards}${groups.map((g) => `
     ${g.title ? `<div class="m-group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="line"></span></div>` : ''}
-    ${g.items.map(entryHtml).join('')}`).join('');
+    ${g.items.map(entryHtml).join('')}`).join('')}${tail}`;
 
   bindFollowButtons(box);
   box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
@@ -400,10 +476,10 @@ function bindFollowButtons(root: HTMLElement) {
   });
 }
 
-async function loadList(kind: 'today' | TodoFilter) {
+async function loadList(kind: 'today' | 'plan' | TodoFilter) {
   try {
-    const list = await api.pursuits(kind);
-    pursuits = [...list.pursuits].sort((a, b) =>
+    allPursuits = await api.allPursuits();
+    pursuits = [...filterForView(allPursuits, kind)].sort((a, b) =>
       (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
     renderEntries(kind);
   } catch {
@@ -510,6 +586,11 @@ function renderDetail() {
       </div>
 
       <div class="set-group">
+        <h3>项目 / 轨道</h3>
+        <input class="input" id="d-project" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修（只用于计划页汇总）" autocomplete="off">
+      </div>
+
+      <div class="set-group">
         <h3>提醒类型与截止</h3>
         <div class="seg" style="margin-bottom:12px">
           <button type="button" class="${p.strength === 'weak' ? 'on' : ''}" data-strength="weak">弱提醒</button>
@@ -592,6 +673,12 @@ function renderDetail() {
     const val = titleEl.value.trim();
     if (!val || val === p.text) return;
     void patchPursuit(p, { text: val });
+  });
+
+  const projEl = host.querySelector<HTMLInputElement>('#d-project')!;
+  projEl.addEventListener('change', () => {
+    const val = projEl.value.trim() || null;
+    if (val !== (p.project ?? null)) void patchPursuit(p, { project: val });
   });
 
   host.querySelector('#d-due')!.addEventListener('click', () => {
@@ -1004,6 +1091,13 @@ function onRealtime(msg: ServerMessage) {
       toast(`有 ${msg.count} 条提醒已逾期未处理 · ${msg.sample.slice(0, 20)}`);
       void refresh();
       break;
+    case 'pursuit.weekly_plan': {
+      const body = `未来 7 天 ${msg.next7d} 件${msg.undated ? ` · ${msg.undated} 条没定时间` : ''}`;
+      toast(body);
+      notify('本周计划', body);
+      void refresh();
+      break;
+    }
     case 'pursuit.created':
     case 'pursuit.updated':
     case 'pursuit.stepped':
@@ -1031,26 +1125,38 @@ function onRealtime(msg: ServerMessage) {
 
 async function refresh() {
   try {
-    const c = await api.counts();
+    allPursuits = await api.allPursuits();
+    const c = countsOf(allPursuits);
     todayCount = c.today;
     const b = document.getElementById('b-today');
     if (b) {
       b.hidden = todayCount <= 0;
       b.textContent = todayCount > 99 ? '99+' : String(todayCount);
     }
-    if (view === 'today') await loadList('today');
-    else if (view === 'todo') await loadList(todoFilter);
-    else if (view === 'stats') await renderMobileStats();
+    const bp = document.getElementById('b-plan');
+    if (bp) {
+      bp.hidden = c.week <= 0;
+      bp.textContent = c.week > 99 ? '99+' : String(c.week);
+    }
+    if (view === 'today' || view === 'plan' || view === 'todo') {
+      const kind = view === 'today' ? 'today' : view === 'plan' ? 'plan' : todoFilter;
+      pursuits = [...filterForView(allPursuits, kind)].sort((a, b) =>
+        (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
+      renderEntries(kind);
+    } else if (view === 'stats') await renderMobileStats();
   } catch { /* 静默 */ }
 }
 
-async function startNativePush() {
-  if (!hasTauri()) return;
+async function startNativePush(): Promise<boolean> {
+  if (!hasTauri()) return false;
   const cfg = loadConfig();
-  if (!cfg.baseUrl || !cfg.token) return;
+  if (!cfg.baseUrl || !cfg.token) return false;
   try {
     await invoke('plugin:push|start', { baseUrl: cfg.baseUrl, token: cfg.token });
-  } catch { /* 保活起不来不阻塞前台 */ }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function connect() {
@@ -1156,15 +1262,43 @@ function boot() {
 
   setView('today');
   connect();
-  void startNativePush();
+  void startNativePush().then((ok) => { nativePush = ok; });
   void refresh();
-  window.setInterval(() => {
-    if (view === 'today') renderEntries('today');
-    else if (view === 'todo') renderEntries(todoFilter);
-  }, 20_000);
+
+  // 后台交给原生常驻服务，前台连接在页面隐藏时让出；没有原生服务时保持连接
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (nativePush) { rt?.close(); rt = null; }
+    } else {
+      if (!rt) connect();
+      void refresh();
+    }
+  });
+
+  // 只有一小时内到点的条目需要 20 秒重绘，其余降到 60 秒
+  const tick = () => {
+    const now = serverNow();
+    const near = pursuits.some((p) =>
+      p.dueAt !== null && p.dueAt > now && p.dueAt - now <= 60 * 60_000);
+    const wait = near ? 20_000 : 60_000;
+    window.setTimeout(() => {
+      if (!document.hidden) {
+        if (view === 'today') renderEntries('today');
+        else if (view === 'plan') renderEntries('plan');
+        else if (view === 'todo') renderEntries(todoFilter);
+      }
+      tick();
+    }, wait);
+  };
+  tick();
 }
 
 onUnauthorized(() => { rt?.close(); location.reload(); });
+
+document.addEventListener('click', (ev) => {
+  const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-go]');
+  if (el) setView(el.dataset.go as Tab);
+});
 
 (async () => {
   applyTheme(loadTheme());

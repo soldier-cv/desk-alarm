@@ -104,6 +104,10 @@ export async function pursuitRoutes(app: FastifyInstance) {
     if (body.deviceIds !== undefined && !Array.isArray(body.deviceIds)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'deviceIds 必须是数组' });
     }
+    if (body.project !== undefined && body.project !== null &&
+        (typeof body.project !== 'string' || body.project.length > 60)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'project 必须是不超过 60 字的字符串' });
+    }
 
     const userId = uid(req);
     const pursuit = await createPursuit(userId, body);
@@ -130,6 +134,10 @@ export async function pursuitRoutes(app: FastifyInstance) {
     }
     if ('recurrence' in body && !validRecurrence(body.recurrence)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'recurrence 重复规则不合法' });
+    }
+    if (body.project !== undefined && body.project !== null &&
+        (typeof body.project !== 'string' || body.project.length > 60)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'project 必须是不超过 60 字的字符串' });
     }
 
     try {

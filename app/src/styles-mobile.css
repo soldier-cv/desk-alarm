@@ -142,6 +142,50 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .m-group.hot { color: var(--md-primary); }
 .m-group .line { flex: 1; height: 1px; background: var(--md-outline-variant); }
 
+/* ---------- 计划页：项目汇总 + 今日空态桥接 ---------- */
+.m-project-cards {
+  display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px;
+  -webkit-overflow-scrolling: touch;
+}
+.m-project-card {
+  flex: 0 0 168px; min-width: 0; padding: 10px 12px;
+  background: var(--md-surface-container); border: 1px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+}
+.m-project-top { display: flex; align-items: baseline; gap: 8px; }
+.m-project-top b { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-project-top .mono { font-size: 11px; color: var(--md-on-surface-muted); }
+.m-project-bar { height: 4px; margin: 8px 0 6px; border-radius: var(--shape-full); background: var(--bar-track); overflow: hidden; }
+.m-project-bar i { display: block; height: 100%; background: var(--md-tertiary); }
+.m-project-next { font-size: 11px; color: var(--md-on-surface-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.m-pchip {
+  flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 7px; border-radius: var(--shape-xs);
+  background: var(--md-secondary-container); color: var(--md-on-secondary-container);
+  font-size: 10.5px; line-height: 17px;
+}
+.m-bridge {
+  margin: 4px 0 8px; padding: 12px 13px;
+  background: var(--md-surface-container-low); border: 1px solid var(--md-outline-variant);
+  border-radius: var(--shape-md);
+}
+.m-bridge-head {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; font-weight: 600; color: var(--md-on-surface-variant);
+}
+.m-bridge-head .mono { font-size: 11px; color: var(--md-on-surface-muted); }
+.m-link { margin-left: auto; color: var(--md-primary); font-size: 12px; font-weight: 600; }
+.m-bridge-row {
+  width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+  padding: 9px 0; border-top: 1px solid var(--md-outline-variant); font-size: 13.5px;
+}
+.m-bridge-row .when { flex: none; width: 96px; font-size: 11px; color: var(--md-on-surface-muted); }
+.m-bridge-row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-bridge-foot { border-top: 1px solid var(--md-outline-variant); padding-top: 8px; font-size: 11.5px; color: var(--md-on-surface-muted); }
+.m-today-tail { display: flex; align-items: center; gap: 8px; padding: 14px 2px 0; font-size: 11.5px; color: var(--md-on-surface-muted); }
+.m-today-tail .m-link { margin-left: auto; }
+
 /* ---------- M3 推进项卡片 + 四档临近梯度 ---------- */
 .entry {
   background-color: var(--md-surface-container-low);
@@ -371,7 +415,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .probe.ok { color: var(--md-tertiary); }
 .probe.bad { color: var(--md-error); }
 
-/* ---------- M3 Navigation Bar（4 Tab + 药丸选中指示器） ---------- */
+/* ---------- M3 Navigation Bar（5 Tab + 药丸选中指示器） ---------- */
 .m-nav {
   flex: none; display: flex;
   background: var(--md-surface-container-low);
@@ -381,10 +425,10 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .m-nav button {
   flex: 1; min-height: 56px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  color: var(--md-on-surface-variant); font-size: 11.5px; font-weight: 500;
+  color: var(--md-on-surface-variant); font-size: 11px; font-weight: 500;
 }
 .m-nav .nav-pill {
-  position: relative; width: 64px; height: 32px; border-radius: var(--shape-full);
+  position: relative; width: 54px; height: 32px; border-radius: var(--shape-full);
   display: grid; place-items: center;
   transition: background .16s var(--ease), color .16s var(--ease);
 }

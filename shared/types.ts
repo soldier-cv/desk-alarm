@@ -122,6 +122,8 @@ export interface Pursuit {
   kind: EntryKind;
   url: string | null;
   path: string | null;
+  /** 展示用分组标签，不参与调度 */
+  project: string | null;
 
   /** 提醒强弱；内部仍沿用 importance 列存储（0/1 弱、2/3 强），前端不再暴露重要性概念 */
   strength: ReminderStrength;
@@ -240,6 +242,7 @@ export interface CreatePursuitRequest {
   note?: string | null;
   strength?: ReminderStrength;
   importance?: Importance;
+  project?: string | null;
   dueAt?: number | string | null;
   recurrence?: RecurrenceRule | null;
   context?: PursuitContext | null;
@@ -254,6 +257,7 @@ export interface UpdatePursuitRequest {
   note?: string | null;
   strength?: ReminderStrength;
   importance?: Importance;
+  project?: string | null;
   dueAt?: number | string | null;
   recurrence?: RecurrenceRule | null;
   context?: PursuitContext | null;
@@ -306,6 +310,13 @@ export type ServerMessage =
   | { t: 'pursuit.focused'; items: FocusItem[] }
   | { t: 'pursuit.nudge'; pursuit: Pursuit; level: NudgeLevel; channel: NudgeChannel; reason: string; serverTs: number }
   | { t: 'pursuit.overdue_digest'; count: number; oldestDueAt: number; sample: string; serverTs: number }
+  | {
+      t: 'pursuit.weekly_plan';
+      next7d: number;
+      undated: number;
+      projects: Array<{ name: string; nextDueAt: number | null; done: number; total: number }>;
+      serverTs: number;
+    }
   | { t: 'pursuit.stepped'; pursuit: Pursuit }
   | { t: 'pursuit.followed'; pursuit: Pursuit; action: FollowupAction }
   | { t: 'settings.changed'; settings: Settings };

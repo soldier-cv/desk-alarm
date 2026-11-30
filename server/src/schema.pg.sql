@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS pursuits (
   kind            text NOT NULL DEFAULT 'text',
   url             text,
   path            text,
+  project         text,
 
   importance      integer NOT NULL DEFAULT 1,        -- 1=P2 默认, 2=P1, 3=P0
   due_at          timestamptz,
@@ -181,3 +182,5 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- 幂等升级：旧库移除已废弃的 pursuits.nature 列
 ALTER TABLE pursuits DROP COLUMN IF EXISTS nature;
+-- 幂等升级：旧库补上展示用项目分组列
+ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS project text;

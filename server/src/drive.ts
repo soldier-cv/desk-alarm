@@ -15,13 +15,14 @@ import { insertFollowup } from './repo/followups.js';
 import {
   getPursuit, listActiveUserIds, listPursuits, setDueAt, setImportance, setStatus,
 } from './repo/pursuits.js';
-import { getSettings } from './repo/settings.js';
+import { claimWeeklyPlan, getSettings } from './repo/settings.js';
 import { insertSteps, replaceSteps } from './repo/steps.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
 export const engineStats = { active: 0, stalled: 0 };
 const lastWeakDigestBucket = new Map<string, number>();
+const lastWeeklyPlan = new Map<string, number>();
 
 function byDue(a: Pursuit, b: Pursuit): number {
   if (a.dueAt === null) return b.dueAt === null ? 0 : 1;
@@ -143,6 +144,43 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
         sample: oldest.text,
         serverTs: nowMs,
       });
+    }
+  }
+
+  if (!quiet && hub.hasOnline(userId)) {
+    const d = new Date(nowMs);
+    const monday = new Date(d);
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const weekKey = monday.getTime();
+    if (nowMs >= weekKey + settings.focusAtMin * 60_000 && lastWeeklyPlan.get(userId) !== weekKey) {
+      const all = await listPursuits(userId);
+      const end = nowMs + 7 * DAY;
+      const open = all.filter((p) => p.status !== 'done' && p.status !== 'archived');
+      const next7d = open.filter((p) => p.dueAt !== null && p.dueAt >= nowMs && p.dueAt <= end).length;
+      const undated = open.filter((p) => p.dueAt === null).length;
+      if ((next7d > 0 || undated > 0) && await claimWeeklyPlan(userId, weekKey)) {
+        lastWeeklyPlan.set(userId, weekKey);
+        const projects = new Map<string, { name: string; nextDueAt: number | null; done: number; total: number }>();
+        for (const p of all) {
+          const name = p.project?.trim();
+          if (!name) continue;
+          const row = projects.get(name) ?? { name, nextDueAt: null, done: 0, total: 0 };
+          row.total++;
+          if (p.status === 'done') row.done++;
+          if (p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt > nowMs) {
+            row.nextDueAt = row.nextDueAt === null ? p.dueAt : Math.min(row.nextDueAt, p.dueAt);
+          }
+          projects.set(name, row);
+        }
+        hub.broadcastToUser(userId, {
+          t: 'pursuit.weekly_plan',
+          next7d,
+          undated,
+          projects: [...projects.values()].sort((a, b) => (a.nextDueAt ?? Infinity) - (b.nextDueAt ?? Infinity)),
+          serverTs: nowMs,
+        });
+      }
     }
   }
 

@@ -10,10 +10,13 @@
 
 | 视图 | 看什么 |
 |---|---|
-| 今日待办 | 今天到期或已逾期的推进项，按「已逾期 / 今天到期」分组并按截止从近到远排 |
+| 今日待办 | 今天到期或已逾期的推进项，按「已逾期 / 今天到期」分组并按截止从近到远排；空态列出未来 7 天并一键进计划 |
+| 计划 | 从今天起的时间轴：已逾期 / 今天 / 明天 / 本周 / 下周 / 以后 / 未定；顶部按项目汇总下一个节点与完成进度 |
 | 全部待办 | 所有未完成的事，按时间段分组 |
 | 推进看板 | 连续推进天数、本周完成、累计完成，近 7 天柱状图（桌面与 Android 端均有） |
 | 已完成 / 已归档 | 收尾和清理过的条目 |
+
+「今日」是「现在」的镜头，「计划」是「以后」的镜头：未来事项不会挤进今日，但今日空态会给出未来 7 天的数量和最近节点。条目可填一个只用于展示的**项目 / 轨道**标签，计划页据此汇总「下一个节点 + 完成 x/y」，它不参与调度、不产生额外提醒。服务端每周一在 `focusAtMin` 广播一次 `pursuit.weekly_plan` 摘要，把「长期项目」压成一条周节奏，而不是每天催。设计见 `docs/plan-view.md`。
 
 列表条目会随截止时间变暖：越近颜色越浓，行首还有一道色条；强提醒显示独立闪电徽标，弱提醒保持安静不贴噪音标签。强提醒到点弹一个显著且关不掉的接管窗，高亮显示当前待推进步骤，多条合并逐条处理；弱提醒发系统通知。快速记（默认 `Ctrl+Shift+Space`，可在设置页改）和接管窗是独立小窗；快速记每次唤起都重新居中到主窗口。
 
@@ -23,7 +26,7 @@
 
 | 模块 | 状态 |
 |---|---|
-| 服务端（Node + Fastify + PostgreSQL） | 完成，冒烟 119 项 + 重复日期 24 项全通过 |
+| 服务端（Node + Fastify + PostgreSQL） | 完成，冒烟 121 项 + 重复日期 24 项全通过 |
 | 推进引擎（到点提醒 / 强弱 / 静音 / 跟进 / 自动归档） | 完成 |
 | 多用户 / 数据隔离 / 用户管理 | 完成，用户名密码登录，管理员管用户 |
 | Agent 令牌（每用户自助签发） | 完成，独立鉴权，只读 / 读写 scope，machine-id 可选 |
@@ -31,7 +34,7 @@
 | MCP（stdio + HTTP 双入口，只认 Agent 令牌） | 完成 |
 | 看板（个人 + 管理员系统看板） | 完成 |
 | Windows 客户端（Tauri 2） | 完成，NSIS 安装包 + 裸 exe |
-| Android 客户端 | 代码就绪；原生保活服务收 `pursuit.nudge` 发系统通知，锁屏也能收到。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
+| Android 客户端 | 代码就绪；原生保活服务收 `pursuit.nudge` 发系统通知，锁屏也能收到。省电：后台让出 WebView 的 WS、心跳放宽到 60 秒、列表只在可见时按临近度重绘，前台仍由原生服务保证准时投递。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
 
 ## 核心模型
 
@@ -214,7 +217,7 @@ app/src-tauri/gen/android/  Android 工程（含原生保活与推送服务）
 shared/types.ts       前后端共享契约
 server/src/           drive.ts 推进引擎 / policy.ts 算法 / repo/ 持久化 / routes/ 路由 / mcp/ 工具集
 server/scripts/       smoke / repeat / verify / e2e-check / isolation-check
-docs/                 drive-engine / reminder-model / mcp / mcp-rules / android / update / design-v0.3.0
+docs/                 drive-engine / reminder-model / plan-view / mcp / mcp-rules / android / update / design-v0.3.0
 docker/               api 镜像
 docker-compose.local.yml  本地调试覆盖层（临时 Postgres），生产不用
 ```

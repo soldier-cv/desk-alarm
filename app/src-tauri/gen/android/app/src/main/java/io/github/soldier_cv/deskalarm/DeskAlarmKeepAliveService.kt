@@ -57,7 +57,7 @@ class DeskAlarmKeepAliveService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskalarm:push").apply { acquire() }
         startForeground(NOTIFICATION_ID, buildRunningNotification())
-        client = OkHttpClient.Builder().pingInterval(25, TimeUnit.SECONDS).build()
+        client = OkHttpClient.Builder().pingInterval(60, TimeUnit.SECONDS).build()
         connect()
     }
 
@@ -104,7 +104,7 @@ class DeskAlarmKeepAliveService : Service() {
                 pingTask?.cancel(false)
                 pingTask = executor.scheduleAtFixedRate({
                     ws.send("{\"t\":\"ping\",\"at\":${System.currentTimeMillis()}}")
-                }, 0, 20, TimeUnit.SECONDS)
+                }, 0, 60, TimeUnit.SECONDS)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -199,6 +199,14 @@ class DeskAlarmKeepAliveService : Service() {
                 val oldestDue = msg.optLong("oldestDueAt", System.currentTimeMillis())
                 val sample = msg.optString("sample")
                 postWeakDigest(count, oldestDue, sample)
+            }
+            "pursuit.weekly_plan" -> {
+                if (inQuiet()) return
+                val next7d = msg.optInt("next7d", 0)
+                val undated = msg.optInt("undated", 0)
+                if (next7d <= 0 && undated <= 0) return
+                val body = "未来 7 天 $next7d 件" + if (undated > 0) " · $undated 条没定时间" else ""
+                post("weekly-plan", "本周计划", body, 2)
             }
             "pursuit.followed" -> cancel(msg.optJSONObject("pursuit")?.optString("id") ?: "")
             "pursuit.deleted" -> cancel(msg.optString("pursuitId"))

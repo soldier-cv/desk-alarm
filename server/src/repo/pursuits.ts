@@ -15,6 +15,7 @@ interface PursuitRow {
   kind: string;
   url: string | null;
   path: string | null;
+  project: string | null;
   importance: number;
   due_at: Date | null;
   recurrence: RecurrenceRule | null;
@@ -44,6 +45,7 @@ export function mapPursuit(row: any, steps: Step[], deviceIds: string[], nowMs: 
     kind: r.kind as EntryKind,
     url: r.url,
     path: r.path,
+    project: r.project ?? null,
     strength: r.importance >= 3 ? 'strong' : 'weak',
     importance: r.importance as Importance,
     dueAt: toMs(r.due_at),
@@ -138,9 +140,9 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
   const id = await tx(async (q) => {
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
-         (user_id, text, note, kind, url, path, importance, due_at,
+         (user_id, text, note, kind, url, path, project, importance, due_at,
           recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING id`,
       [userId,
        req.text.trim(),
@@ -148,6 +150,7 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
        (req.kind ?? 'text') as EntryKind,
        req.url ?? null,
        req.path ?? null,
+       req.project?.trim() || null,
        importance,
        dueAt,
        req.recurrence ?? null,
@@ -171,11 +174,11 @@ export async function clonePursuit(id: string, userId: string): Promise<Pursuit 
   const newId = await tx(async (q) => {
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
-         (user_id, text, note, kind, url, path, importance, due_at,
+         (user_id, text, note, kind, url, path, project, importance, due_at,
           recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,$9,$10,'active',$11)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,$10,$11,'active',$12)
        RETURNING id`,
-      [userId, src.text, src.note, src.kind, src.url, src.path,
+      [userId, src.text, src.note, src.kind, src.url, src.path, src.project,
         src.importance, src.recurrence, src.context, src.commitment, src.source],
     );
     if (!r) throw new Error('INSERT_FAILED');
@@ -201,6 +204,7 @@ export async function updatePursuit(
 
     if (req.text !== undefined) add('text', req.text.trim());
     if ('note' in req) add('note', req.note?.trim() || null);
+    if ('project' in req) add('project', req.project?.trim() || null);
     if (req.strength !== undefined) add('importance', importanceForStrength(req.strength));
     else if (req.importance !== undefined) add('importance', req.importance);
     if ('dueAt' in req) add('due_at', toDt(req.dueAt));

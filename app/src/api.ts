@@ -24,8 +24,14 @@ export {
   importanceForStrength, levelForStrength, strengthOfImportance, strengthOfLevel,
 } from '../../shared/types';
 
-export type PursuitView = 'today' | 'todo' | 'done' | 'archived';
+export type PursuitView = 'today' | 'plan' | 'todo' | 'done' | 'archived';
 export type Urgency = 'none' | 'soon' | 'close' | 'due' | 'over';
+
+export interface PursuitGroup {
+  title: string;
+  hot?: boolean;
+  items: Pursuit[];
+}
 
 export interface CountsResult {
   counts: Partial<Record<PursuitStatus, number>>;
@@ -34,6 +40,95 @@ export interface CountsResult {
   todo: number;
   /** 未完成且今天到期或已逾期 */
   today: number;
+  /** 明天起未来 7 天内到期 */
+  week: number;
+  /** 未完成但没设截止 */
+  undated: number;
+  /** 未来最近一个截止节点 */
+  nextDueAt: number | null;
+}
+
+export function countsOf(pursuits: Pursuit[]): CountsResult {
+  const counts: Partial<Record<PursuitStatus, number>> = {};
+  const end = new Date(serverNow());
+  end.setHours(23, 59, 59, 999);
+  const weekEnd = end.getTime() + 7 * 86_400_000;
+  let todo = 0;
+  let today = 0;
+  let week = 0;
+  let undated = 0;
+  let nextDueAt: number | null = null;
+  for (const p of pursuits) {
+    counts[p.status] = (counts[p.status] ?? 0) + 1;
+    if (p.status === 'done' || p.status === 'archived') continue;
+    todo++;
+    if (p.dueAt === null) { undated++; continue; }
+    if (p.dueAt <= end.getTime()) today++;
+    else {
+      if (p.dueAt <= weekEnd) week++;
+      if (nextDueAt === null || p.dueAt < nextDueAt) nextDueAt = p.dueAt;
+    }
+  }
+  return { counts, pendingFollowup: 0, todo, today, week, undated, nextDueAt };
+}
+
+export function filterForView(
+  list: Pursuit[], view: PursuitView, now = serverNow(),
+): Pursuit[] {
+  if (view === 'today') {
+    const end = new Date(now);
+    end.setHours(23, 59, 59, 999);
+    return list.filter((p) =>
+      p.status !== 'done' && p.status !== 'archived' &&
+      p.dueAt !== null && p.dueAt <= end.getTime());
+  }
+  if (view === 'plan' || view === 'todo') {
+    return list.filter((p) => p.status !== 'done' && p.status !== 'archived');
+  }
+  return list.filter((p) => p.status === view);
+}
+
+/** 今日与计划的时间分组；周界按本地日历周（周日起算） */
+export function groupForView(
+  list: Pursuit[], view: 'today' | 'plan', now = serverNow(),
+): PursuitGroup[] {
+  const endToday = new Date(now);
+  endToday.setHours(23, 59, 59, 999);
+  const tomorrowEnd = endToday.getTime() + 86_400_000;
+  const sunday = new Date(endToday);
+  sunday.setDate(sunday.getDate() - sunday.getDay());
+  sunday.setHours(23, 59, 59, 999);
+  const nextSunday = sunday.getTime() + 7 * 86_400_000;
+
+  const over: Pursuit[] = [];
+  const today: Pursuit[] = [];
+  const tomorrow: Pursuit[] = [];
+  const week: Pursuit[] = [];
+  const nextWeek: Pursuit[] = [];
+  const later: Pursuit[] = [];
+  const undated: Pursuit[] = [];
+
+  for (const p of list) {
+    if (p.dueAt === null) { undated.push(p); continue; }
+    if (p.dueAt <= now) over.push(p);
+    else if (p.dueAt <= endToday.getTime()) today.push(p);
+    else if (p.dueAt <= tomorrowEnd) tomorrow.push(p);
+    else if (view === 'plan' && p.dueAt <= sunday.getTime()) week.push(p);
+    else if (view === 'plan' && p.dueAt <= nextSunday) nextWeek.push(p);
+    else later.push(p);
+  }
+
+  const out: PursuitGroup[] = [];
+  if (over.length) out.push({ title: view === 'today' ? '已逾期 · 待处理' : '已逾期', hot: true, items: over });
+  if (today.length) out.push({ title: '今天到期', items: today });
+  if (view === 'plan') {
+    if (tomorrow.length) out.push({ title: '明天', items: tomorrow });
+    if (week.length) out.push({ title: '本周', items: week });
+    if (nextWeek.length) out.push({ title: '下周', items: nextWeek });
+    if (later.length) out.push({ title: '以后', items: later });
+    if (undated.length) out.push({ title: '未定', items: undated });
+  }
+  return out;
 }
 
 const LS_KEY = 'deskalarm.config';
@@ -270,7 +365,7 @@ export const api = {
     const { pursuits } = await req<{ pursuits: Pursuit[] }>('/pursuits');
     const isOpen = (p: Pursuit) => p.status !== 'done' && p.status !== 'archived';
     let list: Pursuit[];
-    if (view === 'todo' || view === 'today') {
+    if (view === 'todo' || view === 'today' || view === 'plan') {
       list = pursuits.filter(isOpen);
       if (view === 'today') {
         const end = new Date(serverNow());
@@ -284,22 +379,10 @@ export const api = {
   },
 
   /** 服务端没有独立的 counts 路由，侧栏数字直接从全量列表算 */
-  counts: async (): Promise<CountsResult> => {
-    const { pursuits } = await req<{ pursuits: Pursuit[] }>('/pursuits');
-    const counts: Partial<Record<PursuitStatus, number>> = {};
-    let todo = 0;
-    const end = new Date(serverNow());
-    end.setHours(23, 59, 59, 999);
-    let today = 0;
-    for (const p of pursuits) {
-      counts[p.status] = (counts[p.status] ?? 0) + 1;
-      if (p.status !== 'done' && p.status !== 'archived') {
-        todo++;
-        if (p.dueAt !== null && p.dueAt <= end.getTime()) today++;
-      }
-    }
-    return { counts, pendingFollowup: 0, todo, today };
-  },
+  counts: async (): Promise<CountsResult> => countsOf(await api.allPursuits()),
+
+  allPursuits: async (): Promise<Pursuit[]> =>
+    (await req<{ pursuits: Pursuit[] }>('/pursuits')).pursuits,
 
   create: (body: CreatePursuitRequest) =>
     req<{ pursuit: Pursuit }>('/pursuits', { method: 'POST', body: JSON.stringify(body) }),
@@ -392,7 +475,7 @@ export class Realtime {
       this.onStatus('open');
       this.hbTimer = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'ping', at: Date.now() }));
-      }, 20_000);
+      }, 60_000);
     };
 
     ws.onmessage = (ev) => {
