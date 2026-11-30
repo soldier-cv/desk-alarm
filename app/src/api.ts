@@ -504,7 +504,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   };
   const dated = pickDate(explicit, true) ?? pickDate(shortDate, false);
   const rel = s.match(/(半|\d+|[零〇一二两三四五六七八九十]+)\s*(分钟|分|小时|时|钟头)\s*(之?后)?/);
-  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天]|(?:周|星期)[一二三四五六日天])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚)?\s*(\d{1,2})\s*[:：点]\s*(\d{1,2}|半)?\s*分?/);
+  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚)?\s*(\d{1,2})\s*[:：点]\s*(\d{1,2}|半)?\s*分?/);
   const clock = s.match(/^\s*(\d{1,2})[:：](\d{2})\s*$/);
 
   if (dated) {
@@ -525,7 +525,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
     else if (dayWord === '后天') d.setDate(d.getDate() + 2);
     else if (dayWord === '大后天') d.setDate(d.getDate() + 3);
     else if (/周|星期/.test(dayWord)) {
-      const map: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+      const map: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 0 };
       const want = map[dayWord.slice(-1)] ?? 0;
       let delta = want - d.getDay();
       if (delta <= 0) delta += 7;
@@ -557,7 +557,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   if (out.remindAt === null) {
     const at9 = (d: Date) => { d.setHours(9, 0, 0, 0); return d; };
     const rollDay = (d: Date) => { if (d.getTime() <= now) d.setDate(d.getDate() + 1); return d; };
-    const weekdayMap: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+    const weekdayMap: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 0 };
     const nextWeekday = (ch: string, weeksAhead: number) => {
       const d = new Date(now);
       let delta = (weekdayMap[ch] ?? 0) - d.getDay();
@@ -568,7 +568,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
     const relativeDays = s.match(/(\d+|[零〇一二两三四五六七八九十]+)\s*(天|日|周|个?月)\s*(之?后)?/);
     const monthEdge = s.match(/(这个月|本月|下个月|下月)?\s*(月底|月初)/);
     const weekEnd = s.match(/(这|本|下)?\s*周末/);
-    const weekOnly = s.match(/(本周|这周|下周|下个周)\s*([一二三四五六日天])|(?:周|星期)([一二三四五六日天])/);
+    const weekOnly = s.match(/(本周|这周|下周|下个周)\s*([一二三四五六日天1-7])|(?:周|星期)([一二三四五六日天1-7])/);
     const dayOnly = s.match(/(今天|明天|后天|大后天)/);
 
     if (relativeDays) {

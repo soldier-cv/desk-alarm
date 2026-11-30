@@ -33,12 +33,15 @@ describe('中文时间点解析', () => {
 
   it('本周 / 下周与星期词带时段照常识别', () => {
     expect(clockOf(parseInput('本周五下午3点评审', now).remindAt)).toMatchObject({ day: 4, hour: 15 });
+    expect(clockOf(parseInput('本周5下午3点评审', now).remindAt)).toMatchObject({ day: 4, hour: 15 });
     expect(clockOf(parseInput('下周五上午9点交付', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
     expect(clockOf(parseInput('星期五晚上8点聚餐', now).remindAt)).toMatchObject({ day: 4, hour: 20 });
+    expect(clockOf(parseInput('周7晚上8点休息', now).remindAt)).toMatchObject({ day: 29, hour: 20 });
   });
 
   it('只说日期不说时间时按次日上午 9 点识别', () => {
     expect(clockOf(parseInput('本周五要完成一个游戏的小程序上线', now).remindAt)).toMatchObject({ day: 4, hour: 9 });
+    expect(clockOf(parseInput('本周5要完成一个游戏的小程序上线', now).remindAt)).toMatchObject({ day: 4, hour: 9 });
     expect(clockOf(parseInput('下周五交付', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
     expect(clockOf(parseInput('明天交周报', now).remindAt)).toMatchObject({ day: 28, hour: 9 });
     expect(clockOf(parseInput('后天复盘', now).remindAt)).toMatchObject({ day: 29, hour: 9 });
