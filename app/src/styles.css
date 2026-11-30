@@ -248,20 +248,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .sdot.warn { background: var(--warn-text); animation: breathe 1.6s ease-in-out infinite; }
 .sdot.alert { background: var(--md-primary); }
 
-/* M3 Extended FAB（桌面快速捕获触发器） */
-.sb-fab {
-  display: flex; align-items: center; gap: 10px; white-space: nowrap;
-  width: 100%; height: 42px; padding: 0 14px; margin-bottom: 12px;
-  border-radius: var(--shape-lg);
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
-  font-size: 13.5px; font-weight: 600;
-  box-shadow: var(--elev-1);
-  transition: filter .14s var(--ease), transform .1s;
-}
-.sb-fab:hover { filter: brightness(1.08); }
-.sb-fab:active { transform: scale(.98); }
-
 .sb-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 
 /* M3 Navigation Drawer Item（药丸形选中态） */
@@ -336,7 +322,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 
 /* Rail 折叠态 */
 .app.rail .sb-brand b,
-.app.rail .sb-fab .fab-txt,
 .app.rail .nav .nav-txt,
 .app.rail .nav .count,
 .app.rail .nav-head,
@@ -346,7 +331,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .app.rail .sb-brand { justify-content: center; padding: 4px 0 10px; }
 .app.rail .sb-brand .sp { display: none; }
 .app.rail .sb-brand .sb-logo { display: none; }
-.app.rail .sb-fab { width: 46px; height: 46px; padding: 0; justify-content: center; margin: 0 auto 12px; }
 .app.rail .nav { width: 48px; height: 40px; padding: 0; justify-content: center; margin: 0 auto; }
 .app.rail .sb-user-row { flex-direction: column; padding: 4px 0; }
 .app.rail .sb-tools { flex-direction: column; }
@@ -885,7 +869,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 @media (max-width: 1120px) {
   .app { grid-template-columns: 74px minmax(0, 1fr); }
   .app:not(.drawer-open) .sb-brand b,
-  .app:not(.drawer-open) .sb-fab .fab-txt,
   .app:not(.drawer-open) .nav .nav-txt,
   .app:not(.drawer-open) .nav .count,
   .app:not(.drawer-open) .nav-head,
@@ -895,7 +878,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   .app:not(.drawer-open) .sb-brand { justify-content: center; padding: 4px 0 10px; }
   .app:not(.drawer-open) .sb-brand .sp { display: none; }
   .app:not(.drawer-open) .sb-brand .sb-logo { display: none; }
-  .app:not(.drawer-open) .sb-fab { width: 46px; height: 46px; padding: 0; justify-content: center; margin: 0 auto 12px; }
   .app:not(.drawer-open) .nav { width: 48px; height: 40px; padding: 0; justify-content: center; margin: 0 auto; }
   .app:not(.drawer-open) .sb-user-row { flex-direction: column; padding: 4px 0; }
   .app:not(.drawer-open) .sb-tools { flex-direction: column; }

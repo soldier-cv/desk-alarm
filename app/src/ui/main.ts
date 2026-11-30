@@ -440,11 +440,6 @@ function renderShell() {
         <button type="button" class="sb-tool-btn sb-collapse" id="btn-rail" title="折叠 / 展开导航栏" aria-label="折叠导航栏">${ICO.panelCollapse(18)}</button>
       </div>
 
-      ${isDesktop() ? `
-      <button type="button" class="sb-fab" id="btn-hotkey" title="快速记一条（Ctrl+Shift+Space）">
-        ${ICO.add(18)}<span class="fab-txt">快速记</span>
-      </button>` : ''}
-
       <div class="sb-scroll" id="sidebar"></div>
 
       <div class="sb-foot">
@@ -502,7 +497,6 @@ function renderShell() {
     </div>
   </div>`;
 
-  if (isDesktop()) $<HTMLButtonElement>('#btn-hotkey')!.onclick = () => void native('show_capture');
   $<HTMLElement>('#btn-user').onclick = () => setView('settings');
   $<HTMLButtonElement>('#btn-rail')!.onclick = () => {
     state.rail = !state.rail;

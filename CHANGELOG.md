@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Removed
+- 侧栏「快速记」Extended FAB 移除：各主视图已有内嵌「记一条」输入条；全局快捷键与托盘菜单的快速记入口保留。
+
 ### Fixed
 - 快速记弹窗去掉窗口边缘那圈 1px 灰色描边（原本与 Tauri 阴影叠成双层框），只保留圆角与投影。
 
