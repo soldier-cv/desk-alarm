@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ### Changed
 - 本地 Docker Compose 覆盖层为 Postgres 补充 CPU / 内存限制与 json-file 日志滚动（生产 API 服务此前已有限制，本次不改）。
 
+## [Unreleased]
+
+### Fixed
+- 快速记弹窗去掉窗口边缘那圈 1px 灰色描边（原本与 Tauri 阴影叠成双层框），只保留圆角与投影。
+
 ## [v2.2.1] - 2026-11-28
 
 ### Changed
