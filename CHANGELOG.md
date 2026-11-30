@@ -5,12 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
-## [Unreleased]
+## [v2.2.3] - 2026-11-30
 
 ### Changed
 - 本地 Docker Compose 覆盖层为 Postgres 补充 CPU / 内存限制与 json-file 日志滚动（生产 API 服务此前已有限制，本次不改）。
-
-## [Unreleased]
 
 ### Added
 - 快速记时间识别补充常用词：`本周/这周/下周/下个周 + 周X`、`星期X / 礼拜X`、裸日期词（明天 / 后天 / 周X）、`周末 / 月底 / 月初`、`N天后 / N周后 / N个月后`；X 支持中文或阿拉伯数字 `1~7`（7=周日），只有日期没有时刻时按 09:00，过时顺延。
