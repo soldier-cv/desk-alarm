@@ -479,7 +479,13 @@ function cnNumber(s: string): number | null {
 }
 
 export function parseInput(raw: string, now = serverNow()): Parsed {
-  const s = raw.trim();
+  const s = raw.trim()
+    .replace(/今晚/g, '今天晚上')
+    .replace(/明晚/g, '明天晚上')
+    .replace(/今早|今晨/g, '今天早上')
+    .replace(/明早/g, '明天早上')
+    .replace(/礼拜/g, '周')
+    .replace(/(\d+)号/g, '$1日');
   const out: Parsed = {
     kind: 'text', kindLabel: '普通文本',
     remindAt: null, timeLabel: '没有时间，进待办',
@@ -494,9 +500,13 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   const shortDate = /(?:^|[^\d])(\d{1,2})[-/月.](\d{1,2})\s*日?(?:\s*(\d{1,2})\s*[:：点时]\s*(\d{1,2})?\s*分?)?/g;
   const pickDate = (pattern: RegExp, withYear: boolean) => {
     let past: Date | null = null;
+    const shift = withYear ? 0 : -1;
     for (const m of s.matchAll(pattern)) {
       const y = withYear ? Number(m[1]) : new Date(now).getFullYear();
-      const d = new Date(y, Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0, 0);
+      const d = new Date(
+        y, Number(m[2 + shift]) - 1, Number(m[3 + shift]),
+        m[4 + shift] ? Number(m[4 + shift]) : 9, Number(m[5 + shift] ?? 0), 0, 0,
+      );
       if (d.getTime() > now) return d;
       if (!past || d.getTime() > past.getTime()) past = d;
     }
@@ -504,7 +514,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   };
   const dated = pickDate(explicit, true) ?? pickDate(shortDate, false);
   const rel = s.match(/(半|\d+|[零〇一二两三四五六七八九十]+)\s*(分钟|分|小时|时|钟头)\s*(之?后)?/);
-  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚)?\s*(\d{1,2})\s*[:：点]\s*(\d{1,2}|半)?\s*分?/);
+  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚|早上|早晨|清晨)?\s*(\d{1,2}|[零〇一二两三四五六七八九十]+)\s*[:：点]\s*(\d{1,2}|半|一刻|三刻|[零〇一二两三四五六七八九十]+)?\s*分?/);
   const clock = s.match(/^\s*(\d{1,2})[:：](\d{2})\s*$/);
 
   if (dated) {
@@ -532,8 +542,15 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
       if (/^(下周|下个周)/.test(dayWord)) delta += 7;
       d.setDate(d.getDate() + delta);
     }
-    let hour = Number(abs[3]);
-    const minute = abs[4] === '半' ? 30 : Number(abs[4] ?? 0);
+    const hourRaw = abs[3];
+    let hour = /^\d+$/.test(hourRaw) ? Number(hourRaw) : (cnNumber(hourRaw) ?? NaN);
+    const minuteRaw = abs[4] ?? '';
+    const minute = minuteRaw === '半' ? 30
+      : minuteRaw === '一刻' ? 15
+      : minuteRaw === '三刻' ? 45
+      : /^\d+$/.test(minuteRaw) ? Number(minuteRaw)
+      : (cnNumber(minuteRaw) ?? 0);
+    if (!Number.isFinite(hour)) hour = 0;
     if (part === '下午' || part === '晚上' || part === '傍晚' || part === '中午') {
       if (hour < 12) hour += 12;
     } else if (part === '凌晨' || part === '夜里' || part === '上午') {
@@ -565,8 +582,28 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
       d.setDate(d.getDate() + delta + weeksAhead * 7);
       return at9(d);
     };
+    const dayDate = (dayWord: string) => {
+      const d = new Date(now);
+      if (!dayWord) return d;
+      if (dayWord === '明天') d.setDate(d.getDate() + 1);
+      else if (dayWord === '后天') d.setDate(d.getDate() + 2);
+      else if (dayWord === '大后天') d.setDate(d.getDate() + 3);
+      else if (/周末/.test(dayWord)) {
+        let delta = 6 - d.getDay();
+        if (delta <= 0) delta += 7;
+        if (/^下/.test(dayWord)) delta += 7;
+        d.setDate(d.getDate() + delta);
+      } else if (/周|星期/.test(dayWord)) {
+        let delta = (weekdayMap[dayWord.slice(-1)] ?? 0) - d.getDay();
+        if (delta <= 0) delta += 7;
+        if (/^(下周|下个周)/.test(dayWord)) delta += 7;
+        d.setDate(d.getDate() + delta);
+      }
+      return d;
+    };
     const relativeDays = s.match(/(\d+|[零〇一二两三四五六七八九十]+)\s*(天|日|周|个?月)\s*(之?后)?/);
     const monthEdge = s.match(/(这个月|本月|下个月|下月)?\s*(月底|月初)/);
+    const partOnly = s.match(/(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7]|(?:这|本|下)?周末)?\s*(凌晨|早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜里)/);
     const weekEnd = s.match(/(这|本|下)?\s*周末/);
     const weekOnly = s.match(/(本周|这周|下周|下个周)\s*([一二三四五六日天1-7])|(?:周|星期)([一二三四五六日天1-7])/);
     const dayOnly = s.match(/(今天|明天|后天|大后天)/);
@@ -581,6 +618,18 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
       if (d.getTime() <= now) rollDay(d);
       out.remindAt = d.getTime();
       out.timeLabel = `${relativeDays[0].replace(/\s|之?后/g, '')} 09:00`;
+    } else if (partOnly) {
+      const defaults: Record<string, number> = {
+        凌晨: 5, 早上: 9, 早晨: 9, 清晨: 9, 上午: 9, 中午: 12,
+        下午: 15, 傍晚: 18, 晚上: 20, 夜里: 22,
+      };
+      const d = dayDate(partOnly[1] ?? '');
+      const hour = defaults[partOnly[2]] ?? 9;
+      d.setHours(hour, 0, 0, 0);
+      if (d.getTime() <= now) rollDay(d);
+      out.remindAt = d.getTime();
+      const h = String(d.getHours()).padStart(2, '0');
+      out.timeLabel = `${partOnly[1] || '今天'}${partOnly[2]} ${h}:00`;
     } else if (monthEdge) {
       const d = new Date(now);
       const nextMonth = /^(下个月|下月)/.test(monthEdge[1] ?? '');

@@ -56,4 +56,23 @@ describe('中文时间点解析', () => {
     expect(clockOf(parseInput('2周后复盘', now).remindAt)).toMatchObject({ day: 11, hour: 9 });
     expect(clockOf(parseInput('1个月后归档', now).remindAt)).toMatchObject({ day: 27, hour: 9 });
   });
+
+  it('今晚 / 明早 / 礼拜X 等口语说法', () => {
+    expect(clockOf(parseInput('今晚8点开会', now).remindAt)).toMatchObject({ day: 27, hour: 20 });
+    expect(clockOf(parseInput('明早9点出发', now).remindAt)).toMatchObject({ day: 28, hour: 9 });
+    expect(clockOf(parseInput('礼拜五下午3点交付', now).remindAt)).toMatchObject({ day: 4, hour: 15 });
+    expect(clockOf(parseInput('11月28号交周报', now).remindAt)).toMatchObject({ day: 28, hour: 9 });
+  });
+
+  it('中文数字钟点与刻钟写法', () => {
+    expect(clockOf(parseInput('下午三点开会', now).remindAt)).toMatchObject({ hour: 15 });
+    expect(clockOf(parseInput('下午五点一刻见', now).remindAt)).toMatchObject({ hour: 17, minute: 15 });
+    expect(clockOf(parseInput('晚上十点半休息', now).remindAt)).toMatchObject({ hour: 22, minute: 30 });
+  });
+
+  it('只说时段不说钟点按该时段默认值', () => {
+    expect(clockOf(parseInput('下午再说', now).remindAt)).toMatchObject({ day: 27, hour: 15 });
+    expect(clockOf(parseInput('明天晚上', now).remindAt)).toMatchObject({ day: 28, hour: 20 });
+    expect(clockOf(parseInput('周五晚上复盘', now).remindAt)).toMatchObject({ day: 4, hour: 20 });
+  });
 });
