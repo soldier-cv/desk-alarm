@@ -169,6 +169,19 @@ export interface Pursuit {
   source: 'app' | 'mcp';
 }
 
+/** welcome.overdue 的一项：条目本身 + 服务端算好的复催档位与文案 */
+export interface OverduePursuit extends Pursuit {
+  level: NudgeLevel;
+  reason: string;
+}
+
+/** welcome.due 的一项：客户端只需知道「下一次该醒在什么时候」，不需要整份列表 */
+export interface DueItem {
+  id: string;
+  dueAt: number;
+  strength: ReminderStrength;
+}
+
 export interface Step {
   id: string;
   pursuitId: string;
@@ -320,7 +333,20 @@ export type ClientMessage =
 export type TransportName = 'ws';
 
 export type ServerMessage =
-  | { t: 'welcome'; serverTs: number; deviceId: string; settings: Settings; devices: Device[]; missed: Nudge[]; overdue?: Pursuit[] }
+  | {
+      t: 'welcome';
+      serverTs: number;
+      deviceId: string;
+      settings: Settings;
+      devices: Device[];
+      missed: Nudge[];
+      /** 逾期条目，带上服务端算好的复催档位与文案；客户端据此决定要不要再响一次 */
+      overdue?: OverduePursuit[];
+      /** 接下来最近的若干到点时刻：客户端据此排下一次唤醒，不必拿整份列表 */
+      due?: DueItem[];
+      /** 本设备视角下逾期未处理的强提醒条数：决定复检频率 */
+      overdueStrong?: number;
+    }
   | { t: 'pong'; at: number }
   | { t: 'devices.changed'; devices: Device[] }
   | { t: 'pursuit.created'; pursuit: Pursuit }

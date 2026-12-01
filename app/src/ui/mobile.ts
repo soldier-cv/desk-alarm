@@ -1115,6 +1115,8 @@ function renderSettings() {
       danger: true,
     });
     if (!ok) return;
+    // 退出登录要真的停掉常驻服务，否则它会拿着旧 token 一直重试
+    try { await invoke('plugin:push|stop'); } catch { /* 没有插件不影响退出 */ }
     rt?.close(); clearToken(); location.reload();
   };
 }

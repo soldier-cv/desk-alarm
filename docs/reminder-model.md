@@ -64,7 +64,7 @@ L1–L5 用「停滞多久」当主时钟，导致用户明明写了截止时间
 
 ## 投递保证
 
-设备离线时 nudge 留在 `pending`，调度器按重试间隔重试；重连后 `welcome.missed` 补发。没有任何在线设备时**不得**标记 delivered，否则该条永久丢失。
+设备离线时 nudge 留在 `pending`，调度器按重试间隔重试；重试耗尽会被清掉，所以**真正可靠的补发是 `welcome.overdue`**（它按当前的 `active` 条目现算），`welcome.missed` 只覆盖还没被清掉的 `pending` 行。没有任何在线设备时**不得**标记 delivered，否则该条永久丢失。
 
 ## 决策日志
 

@@ -8,7 +8,7 @@ import { hub } from './hub.js';
 import { log } from './log.js';
 import {
   focusReason, inQuietHours, nextOccurrence, overdueDurationText,
-  strongRenudgeSlot, suggestNextStep, WEAK_DIGEST_INTERVAL_MS, weakSingleSlot,
+  overdueReason, suggestNextStep, WEAK_DIGEST_INTERVAL_MS,
 } from './policy.js';
 import { ackPendingForPursuit, createNudge } from './repo/nudges.js';
 import { insertFollowup } from './repo/followups.js';
@@ -109,22 +109,13 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
     if (quiet) continue;
 
     const deviceId = p.deviceIds.find((id) => hub.isOnline(id)) ?? null;
-    if (strength === 'strong') {
-      const slot = strongRenudgeSlot(overdueMs);
-      const fireKey = slot === 0 ? `strong-due-${p.dueAt}` : `strong-due-${p.dueAt}-r${slot}`;
-      const reason = slot === 0
-        ? '到点了，先处理这条'
-        : `已逾期 ${overdueDurationText(overdueMs)}，仍待处理`;
-      await createNudge(userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
-    } else {
-      const slot = weakSingleSlot(overdueMs);
-      const fireKey = slot === 0 ? `weak-due-${p.dueAt}` : `weak-due-${p.dueAt}-r${slot}`;
-      const reason = slot === 0
-        ? '到点了，看一下'
-        : `已逾期 ${overdueDurationText(overdueMs)}，别忘了处理`;
-      await createNudge(userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
-      if (overdueMs >= WEAK_DIGEST_INTERVAL_MS) digestCandidates.push(p);
-    }
+    const { slot, reason } = overdueReason(strength, p.dueAt, nowMs);
+    const prefix = strength === 'strong' ? 'strong' : 'weak';
+    const fireKey = slot === 0
+      ? `${prefix}-due-${p.dueAt}`
+      : `${prefix}-due-${p.dueAt}-r${slot}`;
+    await createNudge(userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
+    if (strength === 'weak' && overdueMs >= WEAK_DIGEST_INTERVAL_MS) digestCandidates.push(p);
 
     if (p.recurrence) {
       const next = nextOccurrence(Math.max(p.dueAt, nowMs), p.recurrence);

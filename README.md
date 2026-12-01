@@ -36,7 +36,7 @@
 | MCP（stdio + HTTP 双入口，只认 Agent 令牌） | 完成 |
 | 看板（个人 + 管理员系统看板） | 完成 |
 | Windows 客户端（Tauri 2） | 完成，NSIS 安装包 + 裸 exe |
-| Android 客户端 | 代码就绪；原生保活服务收 `pursuit.nudge` 发系统通知，锁屏也能收到。省电：后台让出 WebView 的 WS、心跳放宽到 60 秒、列表只在可见时按临近度重绘；免打扰时段整段休眠（放掉唤醒锁，精确闹钟结束时叫醒），投递仍由 `welcome` 补发兜底。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
+| Android 客户端 | 代码就绪；原生保活服务按「唤醒计划」工作：待机时不保持连接，只在到点前 45 秒和每 10 分钟醒一次同步，免打扰整段睡，`PARTIAL_WAKE_LOCK` 只在醒来窗口持有；到点窗口内连住，准时性与常驻连接相同。模型见 `docs/wake-plan.md`。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
 
 ## 核心模型
 

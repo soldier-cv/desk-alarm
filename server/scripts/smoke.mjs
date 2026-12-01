@@ -149,7 +149,7 @@ try {
   try { await connectAdmin(); }
   catch (e) {
     console.error(`\n\x1b[31m连不上本地开发库 127.0.0.1:15432\x1b[0m (${e.code ?? e.message})`);
-    console.error('启动它：docker start deskalarm-pg-dev');
+    console.error('启动它：docker compose -f docker-compose.local.yml up -d db（容器名 deskalarm-db）');
     process.exit(2);
   }
   await freshDb();
@@ -392,6 +392,8 @@ try {
   ok('welcome 带权威时间', typeof welcome?.serverTs === 'number');
   ok('welcome 带逾期归档设置', typeof welcome?.settings?.archiveAfterDays === 'number');
   ok('welcome 带 missed 数组', Array.isArray(welcome?.missed));
+  ok('welcome 带 due 计划', Array.isArray(welcome?.due));
+  ok('welcome 带 overdueStrong', typeof welcome?.overdueStrong === 'number');
   ok('welcome 带设备列表', Array.isArray(welcome?.devices) && welcome.devices.length === 3);
   ok('welcome 设备列表含三台设备',
     [da, dbId, dp].every((id) => welcome?.devices?.some((d) => d.id === id)));
@@ -451,6 +453,24 @@ try {
   );
   ok('到点只触发一次', dueRows.rowCount === 1, `${dueRows.rowCount} 条`);
   await cd.end();
+
+  /* -------------------------------------------------- 唤醒计划的补发包 */
+  console.log('\n唤醒计划');
+  const future = await api('/pursuits', { method: 'POST', token: ta, body: {
+    text: '一小时后的事', dueAt: Date.now() + 3600_000,
+  } });
+  const futureId = future.json.pursuit.id;
+  const ce = connect(ta);
+  await ce.ready;
+  const w2 = await ce.waitFor('welcome');
+  ok('due 里有未来的到点时刻',
+    !!w2?.due?.some((d) => d.id === futureId && d.dueAt > Date.now()));
+  const over = w2?.overdue?.find((p) => p.id === dueId);
+  ok('overdue 里带逾期项', !!over);
+  ok('补发文案由服务端给', typeof over?.reason === 'string' && over.reason.includes('到点了'));
+  ok('补发带 level', over?.level === 2);
+  ok('overdueStrong 数到强提醒', typeof w2?.overdueStrong === 'number');
+  ce.ws.close();
 
   /* ---------------------------------------------------------- 重复 */
   console.log('\n重复规则');

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ClientMessage, Nudge, ServerMessage } from '../../../shared/types.js';
+import { levelForStrength } from '../../../shared/types.js';
 import { resolveSession } from '../auth.js';
 import { followUp } from '../drive.js';
 import { hub } from '../hub.js';
@@ -9,7 +10,7 @@ import { getPursuit, listPursuits } from '../repo/pursuits.js';
 import { updateStep } from '../repo/steps.js';
 import { listDevices, markOfflineHint, markOnline, touch } from '../repo/devices.js';
 import { getSettings } from '../repo/settings.js';
-import { inQuietHours } from '../policy.js';
+import { inQuietHours, overdueReason } from '../policy.js';
 
 export async function streamRoutes(app: FastifyInstance) {
   app.get('/stream', { websocket: true }, (socket, req) => {
@@ -34,14 +35,27 @@ export async function streamRoutes(app: FastifyInstance) {
       const missed = await listMissed(userId, nowMs);
       const settings = await getSettings(userId);
       const activePursuits = await listPursuits(userId, { status: 'active' });
+      const mine = activePursuits.filter((p) =>
+        p.deviceIds.length === 0 || p.deviceIds.includes(device.id),
+      );
       const overdue = inQuietHours(settings, nowMs)
         ? []
-        : activePursuits
-            .filter((p) =>
-              p.dueAt !== null && p.dueAt <= nowMs &&
-              (p.deviceIds.length === 0 || p.deviceIds.includes(device.id)),
-            )
-            .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0));
+        : mine
+            .filter((p) => p.dueAt !== null && p.dueAt <= nowMs)
+            .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))
+            .map((p) => {
+              const { reason } = overdueReason(p.strength, p.dueAt!, nowMs);
+              return { ...p, level: levelForStrength(p.strength), reason };
+            });
+      // 只给最近的几条到点时刻：客户端要的是「下一次醒在什么时候」，不是整份列表
+      const due = mine
+        .filter((p) => p.dueAt !== null && p.dueAt > nowMs)
+        .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))
+        .slice(0, 10)
+        .map((p) => ({ id: p.id, dueAt: p.dueAt!, strength: p.strength }));
+      const overdueStrong = mine.filter(
+        (p) => p.dueAt !== null && p.dueAt <= nowMs && p.strength === 'strong',
+      ).length;
       await markOnline(device.id);
       log.info('ws connected', {
         user: session.user.username, device: device.name, connections: hub.connectionCount,
@@ -56,6 +70,8 @@ export async function streamRoutes(app: FastifyInstance) {
         devices,
         missed,
         overdue,
+        due,
+        overdueStrong,
       };
       hub.send(client, welcome);
       // 新设备上线后让同账号其它端立刻刷新设备列表，不必等下次登录或改设置

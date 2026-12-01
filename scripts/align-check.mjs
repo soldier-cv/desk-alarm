@@ -114,7 +114,7 @@ ok('临近梯度四档可见', /u-soon/.test(src.styles) && /u-close/.test(src.s
 ok('看板带累计完成数', /completedTotal/.test(src.types) && /completedTotal/.test(src.stats));
 ok('跟进动作按钮', /完成|延期|拆小|归档/.test(src.main));
 ok('强弱驱动表现', /strengthOfLevel/.test(src.alarm) && /onNotify/.test(src.alarm) && /onTakeover/.test(src.alarm));
-ok('强提醒逾期衰减复催（15m/1h/每2h）', /strongRenudgeSlot/.test(src.policy) && /strongRenudgeSlot/.test(src.drive));
+ok('强提醒逾期衰减复催（15m/1h/每2h）', /strongRenudgeSlot/.test(src.policy) && /overdueReason/.test(src.policy) && /overdueReason/.test(src.drive));
 ok('弱提醒 +30m 单条与 3h 汇总', /weakSingleSlot/.test(src.policy) && /WEAK_DIGEST_INTERVAL_MS/.test(src.policy) && /pursuit\.overdue_digest/.test(src.drive));
 ok('上线 welcome.overdue 补弹', /overdue/.test(read('server/src/routes/stream.ts')) && /msg\.overdue/.test(src.main) && /msg\.overdue/.test(read('app/src/ui/mobile.ts')));
 ok('跟进后清理 pending nudge', /ackPendingForPursuit/.test(src.drive) && /pursuit\.status !== 'active'/.test(src.scheduler));

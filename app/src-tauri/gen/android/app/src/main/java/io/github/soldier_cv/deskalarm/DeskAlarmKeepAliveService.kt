@@ -28,8 +28,14 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
- * 常驻前台服务：原生层持有 WebSocket 与心跳，锁屏后 WebView 冻结仍能即时收到提醒。
- * 逾期复催节奏（强提醒 0/15m/1h/每2h、弱提醒 0/30m/每3h汇总）与上线 overdue 补发统一由服务端驱动。
+ * 常驻前台服务，但不是常开连接：平时只挂一个闹钟，按计划醒来同步一次。
+ *
+ * 要准时要省电，靠的是把「什么时候醒」和「醒来说什么」拆开：
+ * - 手机只决定醒的时刻：到下一条截止前 45 秒、或每 10 分钟醒一次、免打扰整段睡到结束；
+ * - 醒来说什么由服务端决定：welcome 带 overdue 与文案，客户端只比较文案变没变。
+ *
+ * 所以计划算歪了最多早醒或晚醒，不会说错话；远端删除或改期的条目，醒来发现不逾期就静默。
+ * 前台（WebView 打开）另有一条面向界面的连接，不受这里影响。
  */
 class DeskAlarmKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -37,16 +43,26 @@ class DeskAlarmKeepAliveService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private val nm by lazy { getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
+    private val alarm by lazy { getSystemService(Context.ALARM_SERVICE) as AlarmManager }
     private var wakeLock: PowerManager.WakeLock? = null
     private var client: OkHttpClient? = null
     private var socket: WebSocket? = null
     private var pingTask: ScheduledFuture<*>? = null
     private var reconnectTask: ScheduledFuture<*>? = null
+    private var lingerTask: ScheduledFuture<*>? = null
+    private var connectDeadline: ScheduledFuture<*>? = null
 
     @Volatile
     private var running = false
+
+    /** 应用在前台：保持一条常连，恢复实时与「处理完就撤通知」。 */
+    @Volatile
+    private var appForeground = false
+
+    /** 免打扰时段睡着了：没有连接、没有唤醒锁，只有一条结束时的闹钟。 */
     @Volatile
     private var hibernating = false
+
     @Volatile
     private var quietStartMin = 23 * 60 + 30
     @Volatile
@@ -55,11 +71,30 @@ class DeskAlarmKeepAliveService : Service() {
     private var sound = "system"
     @Volatile
     private var lastWeakDigestAt = 0L
-    /** 刚被闹钟叫醒时还落在免打扰窗口里，留一点宽限，避免醒来又立刻睡回去。 */
+    @Volatile
+    private var lastMissedAt = 0L
+
+    /** 刚被免打扰结束的闹钟叫醒时，窗内还算「静音」，留一点宽限避免醒来又睡回去。 */
     @Volatile
     private var quietGraceUntil = 0L
+
+    @Volatile
+    private var receivedWelcome = false
+
+    /** 服务端给的接下来若干到点时刻（升序），只用来算下一次醒在什么时候。 */
+    @Volatile
+    private var dueTimes: List<Long> = emptyList()
+    @Volatile
+    private var nextDueAt: Long? = null
+    @Volatile
+    private var overdueStrong = 0
+
     private var reconnectDelayMs = RECONNECT_BASE_MS
-    private val alarm by lazy { getSystemService(Context.ALARM_SERVICE) as AlarmManager }
+    /** 醒来没连上的连续次数，用来把重试间隔拉开。 */
+    private var connectFailures = 0
+
+    /** 上次通知这条用的文案。服务端换档位时文案会变，据此去重，不必复刻复催阶梯。 */
+    private val notifiedReason = mutableMapOf<String, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -68,22 +103,25 @@ class DeskAlarmKeepAliveService : Service() {
         val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         quietStartMin = sp.getInt(KEY_QUIET_START, quietStartMin)
         quietEndMin = sp.getInt(KEY_QUIET_END, quietEndMin)
-        // 先用上次缓存的时段排好边界，服务端连不上也不会整夜醒着。
-        scheduleBoundaries()
+        appForeground = APP_FOREGROUND
         createChannels()
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskalarm:push")
-        ensureWakeLock()
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskalarm:push")
         startForeground(NOTIFICATION_ID, buildRunningNotification())
         client = OkHttpClient.Builder().pingInterval(60, TimeUnit.SECONDS).build()
-        connect()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildRunningNotification())
         when (intent?.action) {
-            ACTION_WAKE -> wakeUp()
-            else -> maybeSleep()
+            ACTION_WAKE -> onPlanWake()
+            ACTION_QUIET_START -> if (inQuiet()) enterQuiet()
+            ACTION_QUIET_END -> {
+                quietGraceUntil = System.currentTimeMillis() + WAKE_GRACE_MS
+                hibernating = false
+                onPlanWake()
+            }
+            else -> onDefaultStart()
         }
         return START_STICKY
     }
@@ -96,161 +134,513 @@ class DeskAlarmKeepAliveService : Service() {
     override fun onDestroy() {
         running = false
         hibernating = false
-        pingTask?.cancel(false)
-        reconnectTask?.cancel(false)
-        try { socket?.close(1000, "service stopped") } catch (_: Exception) {}
+        cancelAllTasks()
+        val old = socket
+        socket = null
+        try { old?.close(1000, "service stopped") } catch (_: Exception) {}
         cancelBoundaryAlarms()
+        cancelPlanAlarm()
         executor.shutdownNow()
         releaseWakeLock()
         if (INSTANCE === this) INSTANCE = null
         super.onDestroy()
     }
 
+    /** 应用切到前台 / 退到后台。前台不省电，恢复实时；后台回到按计划醒来。 */
+    fun setAppForeground(visible: Boolean) {
+        if (visible == appForeground) return
+        appForeground = visible
+        if (visible) {
+            startLive()
+            return
+        }
+        if (hibernating || inQuiet()) {
+            enterQuiet()
+            return
+        }
+        // 回到后台：立刻用最新数据同步一次来排计划，然后睡
+        dropSocket()
+        onPlanWake()
+    }
+
     fun applyConfig(baseUrl: String, token: String) {
         val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_BASE, baseUrl).putString(KEY_TOKEN, token).apply()
-        pingTask?.cancel(false)
-        reconnectTask?.cancel(false)
-        val old = socket
-        if (old == null) connect() else old.close(1000, "reconnect with new config")
+        if (!appForeground && (hibernating || inQuiet())) return
+        dropSocket()
+        if (appForeground) startLive() else onPlanWake()
     }
 
-    private fun connect() {
-        if (!running || hibernating) return
-        // 免打扰窗口 = 服务端一条都不发，连接此刻没有价值，直接等闹钟。
-        if (inQuiet() && System.currentTimeMillis() >= quietGraceUntil) {
-            enterQuietSleep()
-            return
+    /* ------------------------------------------------------------- 前台常连 */
+
+    private fun startLive() {
+        if (!running) return
+        hibernating = false
+        cancelPlanAlarm()
+        ensureWakeLock()
+        updateNotification()
+        if (socket == null) {
+            if (!connect()) {
+                releaseWakeLock()
+                return
+            }
+        } else {
+            socket?.let { startPing(it) }
         }
-        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val base = sp.getString(KEY_BASE, null) ?: return
-        val token = sp.getString(KEY_TOKEN, null) ?: return
-        val wsUrl = base.replaceFirst("^http", "ws") + "/api/v1/stream?token=" +
-            java.net.URLEncoder.encode(token, "UTF-8")
-        val req = Request.Builder().url(wsUrl).build()
-        socket = client?.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                reconnectDelayMs = RECONNECT_BASE_MS
-                pingTask?.cancel(false)
-                pingTask = executor.scheduleAtFixedRate({
-                    ws.send("{\"t\":\"ping\",\"at\":${System.currentTimeMillis()}}")
-                }, 0, 60, TimeUnit.SECONDS)
-            }
-
-            override fun onMessage(ws: WebSocket, text: String) {
-                try { handle(JSONObject(text)) } catch (_: Exception) {}
-            }
-
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                scheduleReconnect()
-            }
-
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                scheduleReconnect()
-            }
-        })
     }
 
-    private fun scheduleReconnect() {
+    private fun startPing(ws: WebSocket) {
+        if (pingTask != null) return
+        pingTask = executor.scheduleAtFixedRate({
+            try { ws.send("{\"t\":\"ping\",\"at\":${System.currentTimeMillis()}}") } catch (_: Exception) {}
+        }, 0, 60, TimeUnit.SECONDS)
+    }
+
+    private fun scheduleReconnectLive() {
         if (!running || hibernating) return
-        pingTask?.cancel(false)
         val pending = reconnectTask
         if (pending != null && !pending.isDone && !pending.isCancelled) return
         val jitter = Random.nextLong(0, reconnectDelayMs / 4 + 1)
         val delay = reconnectDelayMs + jitter
         reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(RECONNECT_MAX_MS)
         reconnectTask = executor.schedule(
-            { connect() },
+            { if (appForeground) startLive() else onPlanWake() },
             delay,
             TimeUnit.MILLISECONDS,
         )
     }
 
+    /* --------------------------------------------------------- 按计划醒来 */
+
+    private fun onDefaultStart() {
+        if (appForeground) startLive()
+        else if (inQuiet()) enterQuiet()
+        else onPlanWake()
+    }
+
+    /** 一次唤醒：连上、收 welcome、该响的响、重排下一次，然后睡。 */
+    private fun onPlanWake() {
+        if (!running) return
+        if (appForeground) {
+            startLive()
+            return
+        }
+        if (inQuiet() && System.currentTimeMillis() >= quietGraceUntil) {
+            enterQuiet()
+            return
+        }
+        if (socket != null) return
+        hibernating = false
+        ensureWakeLock()
+        updateNotification()
+        if (socket == null && !connect()) {
+            // 没有服务端地址或 token（未登录）：不排唤醒，等登录后再启动
+            releaseWakeLock()
+            return
+        }
+        connectDeadline?.cancel(false)
+        connectDeadline = executor.schedule(
+            { if (!receivedWelcome) endSession() },
+            CONNECT_TIMEOUT_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    /** 到点前后连着别断：服务端在 dueAt 那一秒把 nudge 推过来，响完再睡。 */
+    private fun holdUntil(ms: Long) {
+        lingerTask?.cancel(false)
+        lingerTask = executor.schedule(
+            { endSession() },
+            ms.coerceAtLeast(DUE_GRACE_MS),
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    /** 收尾：断连、算下一次、放锁。计划模式下的唯一收尾入口。 */
+    private fun endSession() {
+        if (!running) return
+        cancelAllTasks()
+        val old = socket
+        socket = null
+        try { old?.close(1000, "standby") } catch (_: Exception) {}
+        if (hibernating) {
+            releaseWakeLock()
+            return
+        }
+        if (appForeground) {
+            ensureWakeLock()
+            scheduleReconnectLive()
+            return
+        }
+        if (receivedWelcome) {
+            armPlanFrom(System.currentTimeMillis())
+        } else {
+            // 没连上：快点重试，但别把间隔憋死在几十秒
+            connectFailures++
+            val backoff = RETRY_MS * (1L shl (connectFailures - 1).coerceAtMost(5))
+            armPlanAt(System.currentTimeMillis() + backoff.coerceAtMost(MAX_RETRY_MS))
+        }
+        releaseWakeLock()
+        updateNotification()
+    }
+
+    private fun armPlanFrom(now: Long) {
+        if (!running || appForeground) return
+        val due = dueTimes.firstOrNull { it > now }
+        nextDueAt = due
+        if (inQuiet() && now >= quietGraceUntil) {
+            cancelPlanAlarm()
+            return
+        }
+        var at = now + if (overdueStrong > 0) OVERDUE_SYNC_MS else SYNC_MS
+        if (due != null) {
+            if (due - now <= DUE_WINDOW_MS + RETRY_MS) {
+                at = now + RETRY_MS
+            } else {
+                val lead = due - WAKE_LEAD_MS
+                if (lead > now + MIN_SLEEP_MS && lead < at) at = lead
+            }
+        }
+        armPlanAt(at)
+    }
+
+    private fun armPlanAt(at: Long) {
+        if (!running || appForeground) return
+        setAlarm(at.coerceAtLeast(System.currentTimeMillis() + MIN_SLEEP_MS), ACTION_WAKE, REQ_PLAN)
+    }
+
+    /* ------------------------------------------------------------- 免打扰 */
+
+    private fun enterQuiet() {
+        if (!running || hibernating || appForeground) return
+        hibernating = true
+        cancelAllTasks()
+        val old = socket
+        socket = null
+        try { old?.close(1000, "quiet hours") } catch (_: Exception) {}
+        cancelPlanAlarm()
+        releaseWakeLock()
+        scheduleBoundaries()
+        updateNotification()
+    }
+
+    /* ------------------------------------------------------------- 连接 */
+
+    private fun connect(): Boolean {
+        if (!running) return false
+        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val base = sp.getString(KEY_BASE, null) ?: return false
+        val token = sp.getString(KEY_TOKEN, null) ?: return false
+        receivedWelcome = false
+        val wsUrl = base.replaceFirst("^http", "ws") + "/api/v1/stream?token=" +
+            java.net.URLEncoder.encode(token, "UTF-8")
+        val req = Request.Builder().url(wsUrl).build()
+        val ws = client?.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (socket !== webSocket) return
+                reconnectDelayMs = RECONNECT_BASE_MS
+                if (appForeground) startPing(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
+                try { handle(JSONObject(text)) } catch (_: Exception) {}
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket !== webSocket) return
+                socket = null
+                endSession()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
+                socket = null
+                endSession()
+            }
+        }) ?: return false
+        socket = ws
+        return true
+    }
+
+    private fun dropSocket() {
+        cancelAllTasks()
+        val old = socket
+        socket = null
+        try { old?.close(1000, "reconnect") } catch (_: Exception) {}
+    }
+
+    private fun cancelAllTasks() {
+        pingTask?.cancel(false)
+        pingTask = null
+        reconnectTask?.cancel(false)
+        reconnectTask = null
+        lingerTask?.cancel(false)
+        lingerTask = null
+        connectDeadline?.cancel(false)
+        connectDeadline = null
+    }
+
+    /* ------------------------------------------------------------- 消息 */
+
     private fun handle(msg: JSONObject) {
         when (msg.optString("t")) {
-            "welcome" -> {
-                msg.optJSONObject("settings")?.let { applySettings(it) }
-                scheduleBoundaries()
-                maybeSleep()
-                if (inQuiet()) return
-                val overdue = msg.optJSONArray("overdue") ?: JSONArray()
-                var strongCount = 0
-                var firstStrongId = ""
-                var firstStrongText = ""
-                var weakCount = 0
-                var oldestWeakDue = Long.MAX_VALUE
-                var weakSample = ""
-                for (i in 0 until overdue.length()) {
-                    val p = overdue.optJSONObject(i) ?: continue
-                    val strength = p.optString("strength", "weak")
-                    if (strength == "strong") {
-                        strongCount++
-                        if (firstStrongId.isEmpty()) {
-                            firstStrongId = p.optString("id")
-                            firstStrongText = p.optString("text")
-                        }
-                    } else {
-                        weakCount++
-                        val due = p.optLong("dueAt", System.currentTimeMillis())
-                        if (due < oldestWeakDue) {
-                            oldestWeakDue = due
-                            weakSample = p.optString("text")
-                        }
-                    }
-                }
-                if (strongCount > 0 && firstStrongId.isNotEmpty()) {
-                    val title = if (strongCount == 1) firstStrongText else "有 $strongCount 条强提醒已逾期，需立即处理"
-                    val body = if (strongCount == 1) "已逾期未处理，点开立即处理" else "首条：$firstStrongText"
-                    post(firstStrongId, title, body, 4)
-                }
-                if (weakCount > 0) {
-                    postWeakDigest(weakCount, oldestWeakDue, weakSample)
-                } else if (strongCount == 0) {
-                    val missed = msg.optJSONArray("missed") ?: JSONArray()
-                    if (missed.length() > 0) postMissed(missed.length())
-                }
-            }
-            "pursuit.nudge" -> {
-                if (inQuiet()) return
-                val pursuit = msg.optJSONObject("pursuit") ?: return
-                val id = pursuit.optString("id")
-                val text = pursuit.optString("text")
-                if (id.isEmpty() || text.isEmpty()) return
-                val level = msg.optInt("level", 2)
-                if (level != 2 && level != 4) return
-                val dueAt = pursuit.optLong("dueAt", 0L)
-                if (level == 2 && dueAt > 0L &&
-                    System.currentTimeMillis() - dueAt > 60_000L &&
-                    System.currentTimeMillis() - lastWeakDigestAt < 60_000L) {
-                    return
-                }
-                val reason = msg.optString("reason")
-                post(id, text, reason, level)
-            }
-            "pursuit.overdue_digest" -> {
-                if (inQuiet()) return
-                val count = msg.optInt("count", 0)
-                if (count <= 0) return
-                val oldestDue = msg.optLong("oldestDueAt", System.currentTimeMillis())
-                val sample = msg.optString("sample")
-                postWeakDigest(count, oldestDue, sample)
-            }
-            "pursuit.weekly_plan" -> {
-                if (inQuiet()) return
-                val next7d = msg.optInt("next7d", 0)
-                val undated = msg.optInt("undated", 0)
-                if (next7d <= 0 && undated <= 0) return
-                val body = "未来 7 天 $next7d 件" + if (undated > 0) " · $undated 条没定时间" else ""
-                post("weekly-plan", "本周计划", body, 2)
-            }
-            "pursuit.followed" -> cancel(msg.optJSONObject("pursuit")?.optString("id") ?: "")
+            "welcome" -> onWelcome(msg)
+            "pursuit.nudge" -> onNudge(msg)
+            "pursuit.overdue_digest" -> onOverdueDigest(msg)
+            "pursuit.weekly_plan" -> onWeeklyPlan(msg)
+            "pursuit.followed" -> cancel(msg.optJSONObject("pursuit")?.optString("id").orEmpty())
             "pursuit.deleted" -> cancel(msg.optString("pursuitId"))
+            "pursuit.updated" -> {
+                // 改到未来或取消时间的，之前那条通知就该撤了
+                val p = msg.optJSONObject("pursuit") ?: return
+                if (p.isNull("dueAt") || p.optLong("dueAt", 0L) > System.currentTimeMillis()) {
+                    cancel(p.optString("id"))
+                }
+            }
             "settings.changed" -> {
                 msg.optJSONObject("settings")?.let { applySettings(it) }
                 scheduleBoundaries()
-                maybeSleep()
+                onQuietCheck()
             }
         }
+    }
+
+    private fun onWelcome(msg: JSONObject) {
+        receivedWelcome = true
+        connectFailures = 0
+        connectDeadline?.cancel(false)
+        connectDeadline = null
+        msg.optJSONObject("settings")?.let { applySettings(it) }
+        scheduleBoundaries()
+
+        val now = System.currentTimeMillis()
+        val list = mutableListOf<Long>()
+        msg.optJSONArray("due")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.isNull("dueAt")) continue
+                list.add(item.optLong("dueAt", 0L))
+            }
+        }
+        dueTimes = list.sorted()
+        nextDueAt = dueTimes.firstOrNull { it > now }
+        overdueStrong = msg.optInt("overdueStrong", 0)
+
+        notifyOverdue(msg.optJSONArray("overdue"))
+        notifyMissed(msg.optJSONArray("missed"))
+
+        // 前台优先：软件开着就保持常连，不因为免打扰去睡
+        if (appForeground) {
+            hibernating = false
+            updateNotification()
+            socket?.let { startPing(it) }
+            return
+        }
+        if (inQuiet()) {
+            // 还差一点才出免打扰：连住跨过 quietEnd，接住服务端一出点就推的补发
+            val endAt = nextBoundaryAt(quietEndMin, now)
+            if (endAt > now && endAt - now <= WAKE_GRACE_MS) {
+                holdUntil(endAt - now + DUE_GRACE_MS)
+                return
+            }
+            enterQuiet()
+            return
+        }
+
+        val due = nextDueAt
+        if (due != null && due - now <= DUE_WINDOW_MS) {
+            holdUntil(due - now + DUE_GRACE_MS)
+            updateNotification()
+            return
+        }
+        endSession()
+    }
+
+    private fun onNudge(msg: JSONObject) {
+        if (inQuiet()) return
+        val pursuit = msg.optJSONObject("pursuit") ?: return
+        val id = pursuit.optString("id")
+        val text = pursuit.optString("text")
+        if (id.isEmpty() || text.isEmpty()) return
+        val level = msg.optInt("level", 2)
+        if (level != 2 && level != 4) return
+        val reason = msg.optString("reason")
+        if (!markReason(id, reason)) return
+        post(id, text, reason, level)
+    }
+
+    /**
+     * 醒来时把服务端算好的逾期补发一遍。
+     * 强提醒一条一条响；弱提醒合成一条汇总，且 3 小时内不重复。
+     */
+    private fun notifyOverdue(arr: JSONArray?) {
+        if (arr == null || arr.length() == 0) return
+        val now = System.currentTimeMillis()
+        var weakCount = 0
+        var oldestWeak = Long.MAX_VALUE
+        var weakSample = ""
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val id = p.optString("id")
+            val text = p.optString("text")
+            val reason = p.optString("reason")
+            if (id.isEmpty() || text.isEmpty() || reason.isEmpty()) continue
+            if (p.optInt("level", 2) >= 4) {
+                if (markReason(id, reason)) post(id, text, reason, 4)
+            } else {
+                weakCount++
+                val due = p.optLong("dueAt", now)
+                if (due < oldestWeak) {
+                    oldestWeak = due
+                    weakSample = text
+                }
+            }
+        }
+        if (weakCount > 0 && now - lastWeakDigestAt >= WEAK_DIGEST_MS) {
+            postWeakDigest(weakCount, oldestWeak, weakSample)
+        }
+    }
+
+    private fun notifyMissed(arr: JSONArray?) {
+        if (arr == null || arr.length() == 0) return
+        val now = System.currentTimeMillis()
+        if (now - lastMissedAt < WEAK_DIGEST_MS) return
+        lastMissedAt = now
+        postMissed(arr.length())
+    }
+
+    private fun onOverdueDigest(msg: JSONObject) {
+        if (inQuiet()) return
+        val count = msg.optInt("count", 0)
+        if (count <= 0) return
+        val now = System.currentTimeMillis()
+        if (now - lastWeakDigestAt < WEAK_DIGEST_MS) return
+        postWeakDigest(count, msg.optLong("oldestDueAt", now), msg.optString("sample"))
+    }
+
+    private fun onWeeklyPlan(msg: JSONObject) {
+        if (inQuiet()) return
+        val next7d = msg.optInt("next7d", 0)
+        val undated = msg.optInt("undated", 0)
+        if (next7d <= 0 && undated <= 0) return
+        val body = "未来 7 天 $next7d 件" + if (undated > 0) " · $undated 条没定时间" else ""
+        post("weekly-plan", "本周计划", body, 2)
+    }
+
+    private fun onQuietCheck() {
+        if (!running) return
+        if (!appForeground && inQuiet() && System.currentTimeMillis() >= quietGraceUntil) {
+            enterQuiet()
+            return
+        }
+        if (hibernating) {
+            hibernating = false
+            if (appForeground) startLive() else onPlanWake()
+        }
+    }
+
+    /* ------------------------------------------------------------- 设置 */
+
+    private fun applySettings(obj: JSONObject) {
+        quietStartMin = obj.optInt("quietStartMin", quietStartMin)
+        quietEndMin = obj.optInt("quietEndMin", quietEndMin)
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_QUIET_START, quietStartMin)
+            .putInt(KEY_QUIET_END, quietEndMin)
+            .apply()
+        val next = obj.optString("sound", sound)
+        if (next != sound) {
+            sound = next
+            applySoundSetting()
+        }
+    }
+
+    private fun inQuiet(): Boolean {
+        if (quietStartMin == quietEndMin) return false
+        val cal = java.util.Calendar.getInstance()
+        val m = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        return if (quietStartMin < quietEndMin) m >= quietStartMin && m < quietEndMin
+        else m >= quietStartMin || m < quietEndMin
+    }
+
+    /* ------------------------------------------------------------- 闹钟 */
+
+    private fun scheduleBoundaries() {
+        cancelBoundaryAlarms()
+        if (quietStartMin == quietEndMin) return
+        val now = System.currentTimeMillis()
+        setAlarm(nextBoundaryAt(quietStartMin, now), ACTION_QUIET_START, REQ_QUIET_START)
+        val wakeAt = nextBoundaryAt(quietEndMin, now) - WAKE_LEAD_MS
+        if (wakeAt > now + 60_000L) setAlarm(wakeAt, ACTION_QUIET_END, REQ_QUIET_END)
+    }
+
+    private fun setAlarm(at: Long, action: String, code: Int) {
+        val pi = alarmIntent(action, code)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        } catch (_: Exception) {
+            try { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Exception) {}
+        }
+    }
+
+    private fun cancelBoundaryAlarms() {
+        cancelAlarm(ACTION_QUIET_START, REQ_QUIET_START)
+        cancelAlarm(ACTION_QUIET_END, REQ_QUIET_END)
+    }
+
+    private fun cancelPlanAlarm() {
+        cancelAlarm(ACTION_WAKE, REQ_PLAN)
+    }
+
+    private fun cancelAlarm(action: String, code: Int) {
+        val pi = alarmIntent(action, code)
+        try { alarm.cancel(pi) } catch (_: Exception) {}
+        pi.cancel()
+    }
+
+    private fun alarmIntent(action: String, code: Int): PendingIntent {
+        val intent = Intent(this, DeskAlarmKeepAliveService::class.java).setAction(action)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, code, intent, flags)
+        } else {
+            PendingIntent.getService(this, code, intent, flags)
+        }
+    }
+
+    private fun nextBoundaryAt(minuteOfDay: Int, now: Long): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(java.util.Calendar.HOUR_OF_DAY, minuteOfDay / 60)
+        cal.set(java.util.Calendar.MINUTE, minuteOfDay % 60)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        if (cal.timeInMillis <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return cal.timeInMillis
+    }
+
+    private fun ensureWakeLock() {
+        try {
+            wakeLock?.let { if (!it.isHeld && running) it.acquire() }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+    }
+
+    /* ------------------------------------------------------------- 通知 */
+
+    private fun markReason(pursuitId: String, reason: String): Boolean {
+        if (reason.isEmpty()) return true
+        if (notifiedReason[pursuitId] == reason) return false
+        notifiedReason[pursuitId] = reason
+        return true
     }
 
     private fun notifyId(pursuitId: String): Int =
@@ -319,131 +709,9 @@ class DeskAlarmKeepAliveService : Service() {
         }
     }
 
-    private fun inQuiet(): Boolean {
-        if (quietStartMin == quietEndMin) return false
-        val cal = java.util.Calendar.getInstance()
-        val m = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-        return if (quietStartMin < quietEndMin) m >= quietStartMin && m < quietEndMin
-        else m >= quietStartMin || m < quietEndMin
-    }
-
-    /* ---------------------------------------------------------- 免打扰休眠 */
-
-    private fun applySettings(obj: JSONObject) {
-        quietStartMin = obj.optInt("quietStartMin", quietStartMin)
-        quietEndMin = obj.optInt("quietEndMin", quietEndMin)
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_QUIET_START, quietStartMin)
-            .putInt(KEY_QUIET_END, quietEndMin)
-            .apply()
-        val next = obj.optString("sound", sound)
-        if (next != sound) { sound = next; applySoundSetting() }
-    }
-
-    private fun maybeSleep() {
-        if (!running || hibernating) return
-        if (System.currentTimeMillis() < quietGraceUntil) return
-        if (!inQuiet()) return
-        enterQuietSleep()
-    }
-
-    /** 关连接、放掉唤醒锁，改由系统闹钟在免打扰结束时叫醒。 */
-    private fun enterQuietSleep() {
-        if (!running || hibernating) return
-        hibernating = true
-        pingTask?.cancel(false)
-        pingTask = null
-        reconnectTask?.cancel(false)
-        reconnectTask = null
-        val old = socket
-        socket = null
-        try { old?.close(1000, "quiet hours") } catch (_: Exception) {}
-        releaseWakeLock()
-        scheduleBoundaries()
-        refreshRunningNotification()
-    }
-
-    private fun wakeUp() {
-        quietGraceUntil = System.currentTimeMillis() + WAKE_GRACE_MS
-        ensureWakeLock()
-        if (!hibernating && socket != null) return
-        hibernating = false
-        refreshRunningNotification()
-        connect()
-    }
-
-    private fun scheduleBoundaries() {
-        cancelBoundaryAlarms()
-        if (quietStartMin == quietEndMin) return
-        val now = System.currentTimeMillis()
-        setBoundary(nextBoundaryAt(quietStartMin, now), ACTION_CHECK, REQ_CHECK)
-        val wakeAt = nextBoundaryAt(quietEndMin, now) - WAKE_LEAD_MS
-        if (wakeAt > now + 60_000L) setBoundary(wakeAt, ACTION_WAKE, REQ_WAKE)
-    }
-
-    private fun setBoundary(at: Long, action: String, code: Int) {
-        val pi = boundaryIntent(action, code)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-            } else {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-            }
-        } catch (_: Exception) {
-            try { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Exception) {}
-        }
-    }
-
-    private fun cancelBoundaryAlarms() {
-        listOf(ACTION_CHECK to REQ_CHECK, ACTION_WAKE to REQ_WAKE).forEach { (action, code) ->
-            val pi = boundaryIntent(action, code)
-            try { alarm.cancel(pi) } catch (_: Exception) {}
-            pi.cancel()
-        }
-    }
-
-    private fun boundaryIntent(action: String, code: Int): PendingIntent {
-        val intent = Intent(this, DeskAlarmKeepAliveService::class.java).setAction(action)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            PendingIntent.getForegroundService(this, code, intent, flags)
-        } else {
-            PendingIntent.getService(this, code, intent, flags)
-        }
-    }
-
-    private fun nextBoundaryAt(minuteOfDay: Int, now: Long): Long {
-        val cal = java.util.Calendar.getInstance()
-        cal.timeInMillis = now
-        cal.set(java.util.Calendar.HOUR_OF_DAY, minuteOfDay / 60)
-        cal.set(java.util.Calendar.MINUTE, minuteOfDay % 60)
-        cal.set(java.util.Calendar.SECOND, 0)
-        cal.set(java.util.Calendar.MILLISECOND, 0)
-        if (cal.timeInMillis <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
-        return cal.timeInMillis
-    }
-
-    private fun ensureWakeLock() {
-        try {
-            wakeLock?.let { if (!it.isHeld && running) it.acquire() }
-        } catch (_: Exception) {}
-    }
-
-    private fun releaseWakeLock() {
-        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
-    }
-
-    private fun refreshRunningNotification() {
-        main.post {
-            try { startForeground(NOTIFICATION_ID, buildRunningNotification()) } catch (_: Exception) {}
-        }
-    }
-
-    private fun hhmm(minuteOfDay: Int): String =
-        String.format(Locale.ROOT, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60)
-
     private fun cancel(pursuitId: String) {
         if (pursuitId.isEmpty()) return
+        notifiedReason.remove(pursuitId)
         main.post {
             try { nm.cancel(notifyId(pursuitId)) } catch (_: Exception) {}
         }
@@ -496,7 +764,7 @@ class DeskAlarmKeepAliveService : Service() {
         val text = if (quiet) {
             "这段时间不连服务器、不持有唤醒锁，到点自动醒来补发"
         } else {
-            "保持提醒连接，锁屏也能收到，点此返回应用"
+            "到点会准时提醒，锁屏也能收到"
         }
         return NotificationCompat.Builder(this, CH_RUNNING)
             .setSmallIcon(R.drawable.ic_stat_notify)
@@ -507,6 +775,15 @@ class DeskAlarmKeepAliveService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
+
+    private fun updateNotification() {
+        main.post {
+            try { startForeground(NOTIFICATION_ID, buildRunningNotification()) } catch (_: Exception) {}
+        }
+    }
+
+    private fun hhmm(minuteOfDay: Int): String =
+        String.format(Locale.ROOT, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60)
 
     companion object {
         const val PREFS = "deskalarm_push"
@@ -520,15 +797,37 @@ class DeskAlarmKeepAliveService : Service() {
         private const val NOTIFICATION_ID = 10001
         private const val MISSED_NOTIFICATION_ID = 10002
         private const val DIGEST_NOTIFICATION_ID = 10003
+
         private const val ACTION_WAKE = "io.github.soldier_cv.deskalarm.WAKE"
-        private const val ACTION_CHECK = "io.github.soldier_cv.deskalarm.QUIET_CHECK"
-        private const val REQ_WAKE = 20001
-        private const val REQ_CHECK = 20002
-        /** 比免打扰结束早一点醒，留出重连和 welcome 的时间。 */
-        private const val WAKE_LEAD_MS = 60_000L
+        private const val ACTION_QUIET_START = "io.github.soldier_cv.deskalarm.QUIET_START"
+        private const val ACTION_QUIET_END = "io.github.soldier_cv.deskalarm.QUIET_END"
+        private const val REQ_PLAN = 20001
+        private const val REQ_QUIET_START = 20002
+        private const val REQ_QUIET_END = 20003
+
+        /** 到点前多久醒，留出连接和 welcome 的时间。 */
+        private const val WAKE_LEAD_MS = 45_000L
+        /** 到点还差这么多以内就别再睡，连住等服务端推送。 */
+        private const val DUE_WINDOW_MS = 120_000L
+        /** 响过之后再连一会儿，接住同一时刻的其它条目。 */
+        private const val DUE_GRACE_MS = 60_000L
+        /** 静默同步间隔：这也是「别处新建的提醒」最晚到手机的延迟。 */
+        private const val SYNC_MS = 10 * 60_000L
+        /** 有强提醒逾期未处理时更勤一点，接住 +15m 那一档复催。 */
+        private const val OVERDUE_SYNC_MS = 5 * 60_000L
+        private const val RETRY_MS = 30_000L
+        private const val MAX_RETRY_MS = 10 * 60_000L
+        private const val CONNECT_TIMEOUT_MS = 20_000L
+        private const val WEAK_DIGEST_MS = 3 * 60 * 60_000L
+        private const val MIN_SLEEP_MS = 15_000L
         private const val WAKE_GRACE_MS = 10 * 60_000L
         private const val RECONNECT_BASE_MS = 3_000L
         private const val RECONNECT_MAX_MS = 5 * 60_000L
+
+        /** 应用是否在前台。MainActivity 在 onResume/onPause 里写，服务冷启动时据此决定连不连。 */
+        @Volatile
+        var APP_FOREGROUND = false
+
         @Volatile
         var INSTANCE: DeskAlarmKeepAliveService? = null
     }

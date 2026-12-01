@@ -19,6 +19,34 @@ export function weakSingleSlot(overdueMs: number): number {
 
 export const WEAK_DIGEST_INTERVAL_MS = 3 * HOUR;
 
+/**
+ * 逾期复催的档位与文案。调度器创建 nudge 和 welcome 补发共用这一份，
+ * 客户端只比较文案是否变了，不必复刻阶梯。
+ */
+export function overdueReason(
+  strength: Pursuit['strength'],
+  dueAt: number,
+  nowMs: number,
+): { slot: number; reason: string } {
+  const overdueMs = nowMs - dueAt;
+  if (strength === 'strong') {
+    const slot = strongRenudgeSlot(overdueMs);
+    return {
+      slot,
+      reason: slot === 0
+        ? '到点了，先处理这条'
+        : `已逾期 ${overdueDurationText(overdueMs)}，仍待处理`,
+    };
+  }
+  const slot = weakSingleSlot(overdueMs);
+  return {
+    slot,
+    reason: slot === 0
+      ? '到点了，看一下'
+      : `已逾期 ${overdueDurationText(overdueMs)}，别忘了处理`,
+  };
+}
+
 export function overdueDurationText(overdueMs: number): string {
   const min = Math.floor(Math.max(0, overdueMs) / MIN);
   if (min < 1) return '刚刚';

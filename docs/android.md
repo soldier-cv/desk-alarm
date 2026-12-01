@@ -4,7 +4,7 @@ Android 端的 Rust 源码和 Windows 端共用，协议、解析、提醒逻辑
 
 Android 端的差异：
 
-1. **后台保活与锁屏即时到达**：`DeskAlarmKeepAliveService` 是常驻前台服务，在**原生层**持有 WebSocket、60 秒心跳和 `PARTIAL_WAKE_LOCK`。锁屏后 WebView 的 JS 会被系统冻结，若连接和通知留在 JS 里就会断心跳、到点弹不出，开屏才补发一串——所以原生服务自己连 `/stream`、自己弹通知。登录成功后 JS 通过 `plugin:push|start` 把服务端地址和 token 交给它。JS 侧仍保留一条 WS 只用于界面同步和前台强提醒模态，**不再弹系统通知**（避免和原生重复）。原生服务认 `pursuit.nudge`（L2 轻提醒、L4 强提醒常驻通知）、`pursuit.overdue_digest`（弱提醒每 3 小时汇总）、`pursuit.followed` / `pursuit.deleted`（清通知）和 `welcome` 里的 `overdue` / `missed`（强提醒上线即发高优先级常驻通知，弱提醒合并成 1 条汇总）；逾期复催节奏完全由服务端驱动，原生层不再维护本地定时器，静音时段跳过。不依赖 Google 服务，国产 ROM 可用
+1. **后台保活与锁屏即时到达**：`DeskAlarmKeepAliveService` 是常驻前台服务，但**不再常开连接**：平时只挂一个精确闹钟，到下一条截止前 45 秒醒一次、或每 10 分钟醒一次同步、免打扰整段睡。醒着时它自己连 `/stream`、自己弹通知；锁屏后 WebView 的 JS 会被系统冻结，所以连接和通知必须在原生层。登录成功后 JS 通过 `plugin:push|start` 把服务端地址和 token 交给它。JS 侧仍保留一条 WS 只用于界面同步和前台强提醒模态，**不再弹系统通知**（避免和原生重复）。原生服务认 `pursuit.nudge`（L2 轻提醒、L4 强提醒常驻通知）、`pursuit.overdue_digest`（弱提醒每 3 小时汇总）、`pursuit.followed` / `pursuit.deleted`（清通知）和 `welcome` 里的 `overdue` / `due` / `overdueStrong`；逾期复催的档位与文案都由服务端给，手机只比较文案变没变，不复刻阶梯。完整模型见 `docs/wake-plan.md`。不依赖 Google 服务，国产 ROM 可用
 2. **机器指纹**：`machine_id()` 在 Android 上读 `ro.serialno` 等系统属性，不是 Windows 注册表
 3. **无设备锁定 / PIN**：桌面和移动端都不提供设备锁定与 PIN，锁屏后照常接收提醒。
 4. **图标**：`icons/android/` 的 launcher 图标由桌面 `icon.png` 直接生成（无 Tauri 默认的黑色外框），`gen/android/.../res/` 里是同一份拷贝
@@ -107,20 +107,27 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 ## 后台保活怎么工作
 
-`MainActivity` 启动时调用 `startForegroundService`，拉起 `DeskAlarmKeepAliveService`（`gen/android/app/src/main/java/.../DeskAlarmKeepAliveService.kt`）。它做两件事：显示常驻通知把进程抬到前台优先级；**自己在原生层持有 WebSocket 和心跳**，按 `pursuit.nudge` 的等级弹通知，收到 `pursuit.followed` / `pursuit.deleted` 就停铃。WebView 里那条 WS 只做界面同步，不再弹系统通知，避免重复。
+`MainActivity` 启动时调用 `startForegroundService`，拉起 `DeskAlarmKeepAliveService`（`gen/android/app/src/main/java/.../DeskAlarmKeepAliveService.kt`）。它的职责只有一件：**在该醒的时刻醒过来，连一次，把服务端算好的东西发出去**。
+
+- 应用在前台（`MainActivity.onResume`）→ 常连 + 60 秒心跳，界面实时、处理完立刻撤通知；
+- 退到后台（`onPause`）→ 断连、放掉 `PARTIAL_WAKE_LOCK`，排一个精确闹钟；
+- 到点窗口 → 醒在 `dueAt - 45s`，连住到 `dueAt + 60s`，接住服务端在 `dueAt` 推来的 `pursuit.nudge`；
+- 免打扰时段 → 整段睡到 `quietEnd - 45s`，连住跨过 `quietEnd` 接补给。
+
+醒来说什么由服务端决定：`welcome.overdue` 带 `level` 和 `reason`，手机记住每条上次用的文案，没变就不再响。远端删除或改期的条目，醒来发现不逾期就静默——**计划过期只会早醒或晚醒，不会说错**。取舍与常量见 `docs/wake-plan.md`。
+
+`welcome.due` 只给本设备接下来最近的 10 个到点时刻，`welcome.overdueStrong` 是逾期强提醒条数（决定兜底同步疏密）。不传整份列表：客户端要的是「下一次醒在什么时候」，不是数据本身。
 
 通知渠道是 `deskalarm_keepalive`（低重要性，不发声）。Android 13+ 首次启动会请求 `POST_NOTIFICATIONS`；不给权限服务照常运行，只是通知不进抽屉。Android 14+ 必须声明前台服务类型，这里用 `specialUse`（配合 `FOREGROUND_SERVICE_SPECIAL_USE` 权限和清单里的用途说明）——它不像 `dataSync` 那样在 Android 15+ 有 6 小时上限，适合常驻连接。不上 Play 商店，所以不需要在 Play Console 做类型声明。
 
 这套方案不依赖 Google 服务，大陆国产 ROM 可用。用户仍然需要在系统设置里关掉电池优化、把应用锁在最近任务里——前台服务是必要条件，不是万能豁免。极端情况下（ROM 主动清理、网络切换）WS 仍可能断，重连后 `welcome` 会把离线期间的提醒补发。
 
-省电分两层。页面隐藏时 WebView 的 WS 断开，后台只保留原生服务这一条连接；WebView 与 Kotlin 服务的心跳都是 60 秒（服务端 3 分钟才判离线，留两倍余量），OkHttp 层 ping 也是 60 秒；前台列表只在可见时按临近度重绘，没有 1 小时内到点的条目时降到 60 秒一次。
+省电的做法是**待机时不保持连接**：后台只挂一个精确闹钟，醒在「下一条截止前 45 秒」和「现在 + 10 分钟」里更早的那个，连一次、收 `welcome`、发通知、重排、再睡。免打扰时段服务端一条都不发（`driveUser` 直接 `continue`，`welcome.overdue` 也清空），所以整段睡到 `quietEnd - 45s`，醒来连住跨过 `quietEnd` 接补发。到点窗口内连住到 `dueAt + 60s`，服务端在 `dueAt` 那一秒推过来，准时性不变。`PARTIAL_WAKE_LOCK` 只在醒来和前台期间持有，待机时放掉。完整取舍见 `docs/wake-plan.md`。
 
-第二层是免打扰时段整段休眠。服务端在免打扰窗口里一条都不发（`driveUser` 里直接 `continue`，`welcome.overdue` 也清空），这段时间的连接没有价值，所以原生服务会关掉 socket、取消重连、**放掉 `PARTIAL_WAKE_LOCK`**，只留一个 `AlarmManager` 精确闹钟在 `quietEnd - 60s` 叫醒自己；醒来重连后 `welcome` 把睡过去的 `overdue` / `missed` 一次补发，所以休眠不丢投递。窗口之外（清醒时段）的锁屏强提醒仍由常驻连接保证准时，`PARTIAL_WAKE_LOCK` 只在这段时间持有。常驻通知在休眠期间会写「免打扰中，07:00 恢复提醒」，避免看起来像断了。
-
-边界闹钟用 `setExactAndAllowWhileIdle`（清单同时声明 `SCHEDULE_EXACT_ALARM` 与 `USE_EXACT_ALARM`）。拿不到精确闹钟权限时退化成 `setAndAllowWhileIdle`，可能晚几分钟叫醒，`welcome` 的补发兜底不会丢。休眠期间这台手机在设备列表里显示离线，醒来重连后自动恢复。已知的两处边界：一是在手机正在睡的免打扰时段里从桌面端改时段，手机睡眠中收不到 `settings.changed`，仍会按旧时段醒来，醒来后立刻用新设置重排；二是手机重启后闹钟和常驻服务都不会自己起来（没有 `BOOT_COMPLETED`），要等打开应用，这一点与加休眠之前相同。断开重连改为指数退避（3 秒起到 5 分钟封顶，带抖动），断网或休眠边界上不会每 3 秒打点。
+边界闹钟用 `setExactAndAllowWhileIdle`（清单同时声明 `SCHEDULE_EXACT_ALARM` 与 `USE_EXACT_ALARM`）。拿不到精确闹钟权限时退化成 `setAndAllowWhileIdle`，可能晚几分钟叫醒，`welcome` 的补发兜底不会丢。待机时这台手机在设备列表里显示离线，下次醒来连上就恢复。已知边界：重启后闹钟和常驻服务都不会自己起来（没有 `BOOT_COMPLETED`），要等打开应用；免打扰里从桌面端改时段，手机睡着收不到 `settings.changed`，会按旧时段醒，醒来立刻用新设置重排；远端新建、10 分钟内就到点的条目最晚晚一个同步间隔。断连重连是指数退避（3 秒起到 5 分钟封顶，带抖动）。
 
 ## 已知的好消息
 
 - 服务端 `transport` 是注册表式的（`server/src/transport/index.ts`），以后要接厂商通道（极光/个推）不用改调度器
 - `deliveries` 表同时是跨端去重依据和 outbox，失败行带 `last_error`，排查一眼能看出是网络问题还是配置问题
-- 服务端 60 秒收到一次心跳就刷新 `last_seen_at`；超过 3 分钟没心跳才标离线，不会被后台短断误判
+- 服务端收到一次心跳就刷新 `last_seen_at`；超过 3 分钟没心跳才标离线。待机时手机本来就不连，设备列表显示离线是正常的，下一次醒来连上即恢复

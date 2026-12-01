@@ -27,4 +27,17 @@ class MainActivity : TauriActivity() {
       startService(keepAlive)
     }
   }
+
+  // 应用可见时不省电：保持常连，界面实时、处理完能立刻撤掉通知。
+  override fun onResume() {
+    super.onResume()
+    DeskAlarmKeepAliveService.APP_FOREGROUND = true
+    DeskAlarmKeepAliveService.INSTANCE?.setAppForeground(true)
+  }
+
+  override fun onPause() {
+    DeskAlarmKeepAliveService.APP_FOREGROUND = false
+    DeskAlarmKeepAliveService.INSTANCE?.setAppForeground(false)
+    super.onPause()
+  }
 }
