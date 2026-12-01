@@ -19,10 +19,7 @@ export function weakSingleSlot(overdueMs: number): number {
 
 export const WEAK_DIGEST_INTERVAL_MS = 3 * HOUR;
 
-/**
- * 逾期复催的档位与文案。调度器创建 nudge 和 welcome 补发共用这一份，
- * 客户端只比较文案是否变了，不必复刻阶梯。
- */
+/** 复催档位与文案只此一份：调度器用它建 nudge，welcome 用它补发；客户端只比较文案。 */
 export function overdueReason(
   strength: Pursuit['strength'],
   dueAt: number,

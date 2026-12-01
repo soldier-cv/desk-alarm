@@ -27,16 +27,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-/**
- * 常驻前台服务，但不是常开连接：平时只挂一个闹钟，按计划醒来同步一次。
- *
- * 要准时要省电，靠的是把「什么时候醒」和「醒来说什么」拆开：
- * - 手机只决定醒的时刻：到下一条截止前 45 秒、或每 10 分钟醒一次、免打扰整段睡到结束；
- * - 醒来说什么由服务端决定：welcome 带 overdue 与文案，客户端只比较文案变没变。
- *
- * 所以计划算歪了最多早醒或晚醒，不会说错话；远端删除或改期的条目，醒来发现不逾期就静默。
- * 前台（WebView 打开）另有一条面向界面的连接，不受这里影响。
- */
+/** 常驻前台服务：按计划醒来同步，待机不保持连接、不持有唤醒锁；设计见 docs/wake-plan.md。 */
 class DeskAlarmKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -177,6 +168,8 @@ class DeskAlarmKeepAliveService : Service() {
         if (!running) return
         hibernating = false
         cancelPlanAlarm()
+        lingerTask?.cancel(false)
+        lingerTask = null
         ensureWakeLock()
         updateNotification()
         if (socket == null) {
@@ -470,10 +463,7 @@ class DeskAlarmKeepAliveService : Service() {
         post(id, text, reason, level)
     }
 
-    /**
-     * 醒来时把服务端算好的逾期补发一遍。
-     * 强提醒一条一条响；弱提醒合成一条汇总，且 3 小时内不重复。
-     */
+    /** 醒来补发服务端算好的逾期：强提醒逐条响，弱提醒 3 小时内只汇总一次。 */
     private fun notifyOverdue(arr: JSONArray?) {
         if (arr == null || arr.length() == 0) return
         val now = System.currentTimeMillis()
@@ -571,8 +561,9 @@ class DeskAlarmKeepAliveService : Service() {
         if (quietStartMin == quietEndMin) return
         val now = System.currentTimeMillis()
         setAlarm(nextBoundaryAt(quietStartMin, now), ACTION_QUIET_START, REQ_QUIET_START)
-        val wakeAt = nextBoundaryAt(quietEndMin, now) - WAKE_LEAD_MS
-        if (wakeAt > now + 60_000L) setAlarm(wakeAt, ACTION_QUIET_END, REQ_QUIET_END)
+        val wakeAt = (nextBoundaryAt(quietEndMin, now) - WAKE_LEAD_MS)
+            .coerceAtLeast(now + 5_000L)
+        setAlarm(wakeAt, ACTION_QUIET_END, REQ_QUIET_END)
     }
 
     private fun setAlarm(at: Long, action: String, code: Int) {
