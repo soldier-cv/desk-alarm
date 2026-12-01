@@ -39,6 +39,7 @@ let pursuits: Pursuit[] = [];
 let followups: Followup[] = [];
 let todayCount = 0;
 let selectedId: string | null = null;
+let proximityTimer: number | null = null;
 const localHandled = new Map<string, number>();
 
 const mobileTakeoverQueue: Pursuit[] = [];
@@ -1338,23 +1339,23 @@ function boot() {
     } else {
       if (!rt) connect();
       void refresh();
+      if (proximityTimer === null) tick();
     }
   });
 
-  // 只有一小时内到点的条目需要 20 秒重绘，其余降到 60 秒
+  // 只有一小时内到点的条目需要 20 秒重绘，其余降到 60 秒；页面隐藏时整条计时链停掉
   const tick = () => {
+    if (document.hidden) { proximityTimer = null; return; }
     const now = serverNow();
     const near = pursuits.some((p) =>
       p.dueAt !== null && p.dueAt > now && p.dueAt - now <= 60 * 60_000);
-    const wait = near ? 20_000 : 60_000;
-    window.setTimeout(() => {
-      if (!document.hidden) {
-        if (view === 'today') renderEntries('today');
-        else if (view === 'plan') renderEntries('plan');
-        else if (view === 'todo') renderEntries(todoFilter);
-      }
+    proximityTimer = window.setTimeout(() => {
+      if (document.hidden) { proximityTimer = null; return; }
+      if (view === 'today') renderEntries('today');
+      else if (view === 'plan') renderEntries('plan');
+      else if (view === 'todo') renderEntries(todoFilter);
       tick();
-    }, wait);
+    }, near ? 20_000 : 60_000);
   };
   tick();
 }

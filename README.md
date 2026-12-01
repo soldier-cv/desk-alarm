@@ -36,7 +36,7 @@
 | MCP（stdio + HTTP 双入口，只认 Agent 令牌） | 完成 |
 | 看板（个人 + 管理员系统看板） | 完成 |
 | Windows 客户端（Tauri 2） | 完成，NSIS 安装包 + 裸 exe |
-| Android 客户端 | 代码就绪；原生保活服务收 `pursuit.nudge` 发系统通知，锁屏也能收到。省电：后台让出 WebView 的 WS、心跳放宽到 60 秒、列表只在可见时按临近度重绘，前台仍由原生服务保证准时投递。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
+| Android 客户端 | 代码就绪；原生保活服务收 `pursuit.nudge` 发系统通知，锁屏也能收到。省电：后台让出 WebView 的 WS、心跳放宽到 60 秒、列表只在可见时按临近度重绘；免打扰时段整段休眠（放掉唤醒锁，精确闹钟结束时叫醒），投递仍由 `welcome` 补发兜底。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
 
 ## 核心模型
 

@@ -1,5 +1,6 @@
 package io.github.soldier_cv.deskalarm
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,9 +21,11 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 /**
  * 常驻前台服务：原生层持有 WebSocket 与心跳，锁屏后 WebView 冻结仍能即时收到提醒。
@@ -42,20 +45,35 @@ class DeskAlarmKeepAliveService : Service() {
 
     @Volatile
     private var running = false
+    @Volatile
+    private var hibernating = false
+    @Volatile
     private var quietStartMin = 23 * 60 + 30
+    @Volatile
     private var quietEndMin = 7 * 60
     @Volatile
     private var sound = "system"
     @Volatile
     private var lastWeakDigestAt = 0L
+    /** 刚被闹钟叫醒时还落在免打扰窗口里，留一点宽限，避免醒来又立刻睡回去。 */
+    @Volatile
+    private var quietGraceUntil = 0L
+    private var reconnectDelayMs = RECONNECT_BASE_MS
+    private val alarm by lazy { getSystemService(Context.ALARM_SERVICE) as AlarmManager }
 
     override fun onCreate() {
         super.onCreate()
         INSTANCE = this
         running = true
+        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        quietStartMin = sp.getInt(KEY_QUIET_START, quietStartMin)
+        quietEndMin = sp.getInt(KEY_QUIET_END, quietEndMin)
+        // 先用上次缓存的时段排好边界，服务端连不上也不会整夜醒着。
+        scheduleBoundaries()
         createChannels()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskalarm:push").apply { acquire() }
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "deskalarm:push")
+        ensureWakeLock()
         startForeground(NOTIFICATION_ID, buildRunningNotification())
         client = OkHttpClient.Builder().pingInterval(60, TimeUnit.SECONDS).build()
         connect()
@@ -63,6 +81,10 @@ class DeskAlarmKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildRunningNotification())
+        when (intent?.action) {
+            ACTION_WAKE -> wakeUp()
+            else -> maybeSleep()
+        }
         return START_STICKY
     }
 
@@ -73,11 +95,13 @@ class DeskAlarmKeepAliveService : Service() {
 
     override fun onDestroy() {
         running = false
+        hibernating = false
         pingTask?.cancel(false)
         reconnectTask?.cancel(false)
         try { socket?.close(1000, "service stopped") } catch (_: Exception) {}
+        cancelBoundaryAlarms()
         executor.shutdownNow()
-        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        releaseWakeLock()
         if (INSTANCE === this) INSTANCE = null
         super.onDestroy()
     }
@@ -92,7 +116,12 @@ class DeskAlarmKeepAliveService : Service() {
     }
 
     private fun connect() {
-        if (!running) return
+        if (!running || hibernating) return
+        // 免打扰窗口 = 服务端一条都不发，连接此刻没有价值，直接等闹钟。
+        if (inQuiet() && System.currentTimeMillis() >= quietGraceUntil) {
+            enterQuietSleep()
+            return
+        }
         val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val base = sp.getString(KEY_BASE, null) ?: return
         val token = sp.getString(KEY_TOKEN, null) ?: return
@@ -101,6 +130,7 @@ class DeskAlarmKeepAliveService : Service() {
         val req = Request.Builder().url(wsUrl).build()
         socket = client?.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                reconnectDelayMs = RECONNECT_BASE_MS
                 pingTask?.cancel(false)
                 pingTask = executor.scheduleAtFixedRate({
                     ws.send("{\"t\":\"ping\",\"at\":${System.currentTimeMillis()}}")
@@ -122,21 +152,26 @@ class DeskAlarmKeepAliveService : Service() {
     }
 
     private fun scheduleReconnect() {
-        if (!running) return
+        if (!running || hibernating) return
         pingTask?.cancel(false)
-        if (reconnectTask?.isCancelled == false || reconnectTask?.isDone == false) return
-        reconnectTask = executor.schedule({ connect() }, 3, TimeUnit.SECONDS)
+        val pending = reconnectTask
+        if (pending != null && !pending.isDone && !pending.isCancelled) return
+        val jitter = Random.nextLong(0, reconnectDelayMs / 4 + 1)
+        val delay = reconnectDelayMs + jitter
+        reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(RECONNECT_MAX_MS)
+        reconnectTask = executor.schedule(
+            { connect() },
+            delay,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     private fun handle(msg: JSONObject) {
         when (msg.optString("t")) {
             "welcome" -> {
-                msg.optJSONObject("settings")?.let {
-                    quietStartMin = it.optInt("quietStartMin", quietStartMin)
-                    quietEndMin = it.optInt("quietEndMin", quietEndMin)
-                    val next = it.optString("sound", sound)
-                    if (next != sound) { sound = next; applySoundSetting() }
-                }
+                msg.optJSONObject("settings")?.let { applySettings(it) }
+                scheduleBoundaries()
+                maybeSleep()
                 if (inQuiet()) return
                 val overdue = msg.optJSONArray("overdue") ?: JSONArray()
                 var strongCount = 0
@@ -210,6 +245,11 @@ class DeskAlarmKeepAliveService : Service() {
             }
             "pursuit.followed" -> cancel(msg.optJSONObject("pursuit")?.optString("id") ?: "")
             "pursuit.deleted" -> cancel(msg.optString("pursuitId"))
+            "settings.changed" -> {
+                msg.optJSONObject("settings")?.let { applySettings(it) }
+                scheduleBoundaries()
+                maybeSleep()
+            }
         }
     }
 
@@ -287,6 +327,121 @@ class DeskAlarmKeepAliveService : Service() {
         else m >= quietStartMin || m < quietEndMin
     }
 
+    /* ---------------------------------------------------------- 免打扰休眠 */
+
+    private fun applySettings(obj: JSONObject) {
+        quietStartMin = obj.optInt("quietStartMin", quietStartMin)
+        quietEndMin = obj.optInt("quietEndMin", quietEndMin)
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_QUIET_START, quietStartMin)
+            .putInt(KEY_QUIET_END, quietEndMin)
+            .apply()
+        val next = obj.optString("sound", sound)
+        if (next != sound) { sound = next; applySoundSetting() }
+    }
+
+    private fun maybeSleep() {
+        if (!running || hibernating) return
+        if (System.currentTimeMillis() < quietGraceUntil) return
+        if (!inQuiet()) return
+        enterQuietSleep()
+    }
+
+    /** 关连接、放掉唤醒锁，改由系统闹钟在免打扰结束时叫醒。 */
+    private fun enterQuietSleep() {
+        if (!running || hibernating) return
+        hibernating = true
+        pingTask?.cancel(false)
+        pingTask = null
+        reconnectTask?.cancel(false)
+        reconnectTask = null
+        val old = socket
+        socket = null
+        try { old?.close(1000, "quiet hours") } catch (_: Exception) {}
+        releaseWakeLock()
+        scheduleBoundaries()
+        refreshRunningNotification()
+    }
+
+    private fun wakeUp() {
+        quietGraceUntil = System.currentTimeMillis() + WAKE_GRACE_MS
+        ensureWakeLock()
+        if (!hibernating && socket != null) return
+        hibernating = false
+        refreshRunningNotification()
+        connect()
+    }
+
+    private fun scheduleBoundaries() {
+        cancelBoundaryAlarms()
+        if (quietStartMin == quietEndMin) return
+        val now = System.currentTimeMillis()
+        setBoundary(nextBoundaryAt(quietStartMin, now), ACTION_CHECK, REQ_CHECK)
+        val wakeAt = nextBoundaryAt(quietEndMin, now) - WAKE_LEAD_MS
+        if (wakeAt > now + 60_000L) setBoundary(wakeAt, ACTION_WAKE, REQ_WAKE)
+    }
+
+    private fun setBoundary(at: Long, action: String, code: Int) {
+        val pi = boundaryIntent(action, code)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        } catch (_: Exception) {
+            try { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi) } catch (_: Exception) {}
+        }
+    }
+
+    private fun cancelBoundaryAlarms() {
+        listOf(ACTION_CHECK to REQ_CHECK, ACTION_WAKE to REQ_WAKE).forEach { (action, code) ->
+            val pi = boundaryIntent(action, code)
+            try { alarm.cancel(pi) } catch (_: Exception) {}
+            pi.cancel()
+        }
+    }
+
+    private fun boundaryIntent(action: String, code: Int): PendingIntent {
+        val intent = Intent(this, DeskAlarmKeepAliveService::class.java).setAction(action)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, code, intent, flags)
+        } else {
+            PendingIntent.getService(this, code, intent, flags)
+        }
+    }
+
+    private fun nextBoundaryAt(minuteOfDay: Int, now: Long): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(java.util.Calendar.HOUR_OF_DAY, minuteOfDay / 60)
+        cal.set(java.util.Calendar.MINUTE, minuteOfDay % 60)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        if (cal.timeInMillis <= now) cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return cal.timeInMillis
+    }
+
+    private fun ensureWakeLock() {
+        try {
+            wakeLock?.let { if (!it.isHeld && running) it.acquire() }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseWakeLock() {
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+    }
+
+    private fun refreshRunningNotification() {
+        main.post {
+            try { startForeground(NOTIFICATION_ID, buildRunningNotification()) } catch (_: Exception) {}
+        }
+    }
+
+    private fun hhmm(minuteOfDay: Int): String =
+        String.format(Locale.ROOT, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60)
+
     private fun cancel(pursuitId: String) {
         if (pursuitId.isEmpty()) return
         main.post {
@@ -336,10 +491,17 @@ class DeskAlarmKeepAliveService : Service() {
     }
 
     private fun buildRunningNotification(): Notification {
+        val quiet = hibernating
+        val title = if (quiet) "免打扰中，${hhmm(quietEndMin)} 恢复提醒" else "DeskAlarm 正在后台运行"
+        val text = if (quiet) {
+            "这段时间不连服务器、不持有唤醒锁，到点自动醒来补发"
+        } else {
+            "保持提醒连接，锁屏也能收到，点此返回应用"
+        }
         return NotificationCompat.Builder(this, CH_RUNNING)
             .setSmallIcon(R.drawable.ic_stat_notify)
-            .setContentTitle("DeskAlarm 正在后台运行")
-            .setContentText("保持提醒连接，锁屏也能收到，点此返回应用")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(openIntent())
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -350,12 +512,23 @@ class DeskAlarmKeepAliveService : Service() {
         const val PREFS = "deskalarm_push"
         const val KEY_BASE = "baseUrl"
         const val KEY_TOKEN = "token"
+        private const val KEY_QUIET_START = "quietStartMin"
+        private const val KEY_QUIET_END = "quietEndMin"
         private const val CH_RUNNING = "deskalarm_keepalive"
         private const val CH_STRONG = "deskalarm_strong"
         private const val CH_WEAK = "deskalarm_weak"
         private const val NOTIFICATION_ID = 10001
         private const val MISSED_NOTIFICATION_ID = 10002
         private const val DIGEST_NOTIFICATION_ID = 10003
+        private const val ACTION_WAKE = "io.github.soldier_cv.deskalarm.WAKE"
+        private const val ACTION_CHECK = "io.github.soldier_cv.deskalarm.QUIET_CHECK"
+        private const val REQ_WAKE = 20001
+        private const val REQ_CHECK = 20002
+        /** 比免打扰结束早一点醒，留出重连和 welcome 的时间。 */
+        private const val WAKE_LEAD_MS = 60_000L
+        private const val WAKE_GRACE_MS = 10 * 60_000L
+        private const val RECONNECT_BASE_MS = 3_000L
+        private const val RECONNECT_MAX_MS = 5 * 60_000L
         @Volatile
         var INSTANCE: DeskAlarmKeepAliveService? = null
     }

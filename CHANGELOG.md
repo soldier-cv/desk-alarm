@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
+## [Unreleased]
+
+### Changed
+- Android 免打扰时段整段休眠：服务端在安静时段不投递任何消息，原生保活服务据此关掉 WebSocket、取消重连、放掉 `PARTIAL_WAKE_LOCK`，只留一个精确闹钟在 `quietEnd - 60s` 叫醒自己；醒来重连后由 `welcome.overdue` / `missed` 一次补发，唤醒次数从「整夜每分钟」降到「一夜一次」。
+- Android 断线重连改为指数退避（3 秒起、5 分钟封顶、带抖动），不再固定 3 秒重试。
+- Android 移动端列表的临近度计时链在页面隐藏时整条停掉，切回前台再启动。
+
+### Added
+- 常驻通知在休眠期间写「免打扰中，HH:MM 恢复提醒」，避免看起来像连接断了。
+
 ## [v2.3.0] - 2026-11-30
 
 ### Added
