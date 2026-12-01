@@ -18,6 +18,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 - `welcome` 增加 `due`（本设备接下来最近的 10 个到点时刻）与 `overdueStrong`（逾期强提醒条数），`overdue` 每项增加服务端算好的 `level` 与 `reason`。客户端据此排唤醒、按文案去重，不必复刻复催阶梯，也不会因为计划过期而说错话。
 - 常驻通知在免打扰期间写「免打扰中，HH:MM 恢复提醒」，避免看起来像连接断了。
 
+## [v2.4.1] - 2026-12-01
+
+### Fixed
+- 应用内更新：镜像清掉旧版本附件后，客户端不再拿着缓存地址直接下载。检查阶段对 Gitee 附件做一次 HEAD 探活，缺失就换到 GitHub 上的同名同版本附件；下载失败先换镜像对端重试，仍失败则重新解析最新发行版（有新版本直接下新版，清单回退则拒绝降级）。Android 点「下载并安装」前先重新检查一次地址。
+- 已下载未安装的包在安装前按版本校验：待安装版本不高于当前运行版本就拒绝；点「安装」时再用 5 秒预算复核远端，已有更新版本就要求重新下载（断网不阻断，包本身有签名校验）。
+- 更新残留安装包清理按 **productName（DeskAlarm）** 识别：插件落在 `%TEMP%` 的是 `<productName>-<版本>-updater-*` 目录和 `-installer.exe`，原先只认 `deskalarm*`，这条清理从未触发。现在只删这两种形状与发行附件 `desk-alarm_*setup.exe(.sig)`，同前缀的用户文件不动，刚创建（10 分钟内，安装器可能还在跑）的条目跳过。
+- 检查更新的容错：Gitee 清单取到但缺当前平台条目时不再直接报错，会降级 GitHub；只有「Gitee 明确说已是最新」才在 GitHub 复核失败时维持结论，两支都拿不到证据则返回错误而不是谎报最新。`updater.check()` 补了超时，下载加了 10 分钟总预算，挂住的连接不会让界面永远停在「下载中…」。
+
+### Changed
+- Gitee 发布同步：每次发版先清理「比当前版本更早」的 Release 附件（只保留当前版 + 上一版），避免 1GB 附件配额被历史版本吃满；源码 zip/tar.gz 不再上传；附件按体积从小到大传，单个失败不打断其余文件、最后统一报错；所有 Gitee 请求带连接与总超时。
+- GitHub Release 上的 `latest.json` 改为指向 GitHub 自己的附件，Gitee 那份由 `gitee-release` job 改写成 Gitee 地址。原先两份都指向 Gitee，降级到 GitHub 的清单仍然下 Gitee 的 404 地址，降级链路等于没生效。
+- CI、Woodpecker 与 API 镜像升级到 Node 26.14.0（当前 Active LTS），替代已进入维护期的 22。
+- 镜像下载地址校验在 `assets/latest.json` 缺失/为空/非法 JSON 时直接失败，不再空跑通过。
+
 ## [v2.3.0] - 2026-11-30
 
 ### Added

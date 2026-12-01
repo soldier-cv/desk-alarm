@@ -106,8 +106,11 @@ function syncAutoTimer(): void {
 export function initUpdater(p: ClientPlatform, notifier: (msg: string) => void): void {
   platform = p;
   notify = notifier;
-  if (!hasTauri() || !autoUpdateEnabled()) return;
+  if (!hasTauri()) return;
+  // 缓存里只是"上次检查看到什么"，先用已安装版本校正一次，
+  // 免得面板长期挂着早就装上的版本
   void invalidateStale();
+  if (!autoUpdateEnabled()) return;
   void checkUpdate(true);
   syncAutoTimer();
 }
@@ -178,24 +181,52 @@ async function checkUpdate(quiet = false): Promise<void> {
 }
 
 async function downloadApk(r: UpdateResult): Promise<void> {
-  if (!lastApkUrl) {
-    if (statusEl) statusEl.textContent = '下载地址已失效，请重新检查更新';
-    return;
-  }
   if (actionBtn) actionBtn.disabled = true;
-  if (statusEl) statusEl.textContent = '开始下载，请在通知栏查看进度…';
+  if (statusEl) statusEl.textContent = '正在确认下载地址…';
+  // 上次检查拿到的地址可能已经失效（Gitee 会清理旧版本附件），
+  // 所以下载前必须重新问一次最新版，不能拿着缓存地址直接点
   try {
-    await invoke('plugin:apk-installer|download_and_install', {
-      url: lastApkUrl,
-      fileName: `deskalarm_${r.version.replace(/^v/, '')}_android-universal.apk`,
-    });
-    if (statusEl) statusEl.textContent = '下载完成，请在系统安装器中确认安装';
-    if (actionBtn) actionBtn.hidden = true;
-  } catch (e) {
-    const msg = msgOf(e);
-    const text = msg.includes('NEED_INSTALL_PERMISSION') ? '请先允许「安装未知应用」后重试' : '安装失败：' + msg;
-    if (statusEl) statusEl.textContent = text;
-    notify(text);
+    let ver = r.version;
+    let checked = false;
+    try {
+      const info = await invoke<UpdateInfo>('check_update');
+      checked = true;
+      lastApkUrl = info.apkUrl || '';
+      if (!info.available) {
+        saveResult({ at: Date.now(), available: false, version: info.latestVersion, message: info.message });
+        if (statusEl) statusEl.textContent = info.message || '当前已是最新版本';
+        return;
+      }
+      if (info.latestVersion && info.latestVersion !== ver) {
+        ver = info.latestVersion;
+        saveResult({ at: Date.now(), available: true, version: ver, message: info.message });
+      }
+    } catch {
+      // 检查失败就退回上次的地址：断网重连时仍允许试一次
+    }
+
+    if (!lastApkUrl) {
+      if (statusEl) {
+        statusEl.textContent = checked
+          ? '清单里没有安卓安装包地址，请到发行页手动下载'
+          : '下载地址已失效，请重新检查更新';
+      }
+      return;
+    }
+    if (statusEl) statusEl.textContent = '开始下载，请在通知栏查看进度…';
+    try {
+      await invoke('plugin:apk-installer|download_and_install', {
+        url: lastApkUrl,
+        fileName: `desk-alarm_${ver.replace(/^v/, '')}_android-universal.apk`,
+      });
+      if (statusEl) statusEl.textContent = '下载完成，请在系统安装器中确认安装';
+      if (actionBtn) actionBtn.hidden = true;
+    } catch (e) {
+      const msg = msgOf(e);
+      const text = msg.includes('NEED_INSTALL_PERMISSION') ? '请先允许「安装未知应用」后重试' : '安装失败：' + msg;
+      if (statusEl) statusEl.textContent = text;
+      notify(text);
+    }
   } finally {
     if (actionBtn) actionBtn.disabled = false;
   }
@@ -206,8 +237,22 @@ async function downloadDesktop(): Promise<void> {
   try {
     const version = await invoke<string>('download_update');
     if (!version) return;
-    downloadedVersion = version;
-    notify(`v${version} 下载完成，点「安装」开始安装`);
+    // 下载期间远端可能又发了新版，或者刚才是拿着旧版本号点的：
+    // 重新对一次版本，别让面板写着 vX、装的却是 vY
+    let newer = '';
+    try {
+      const info = await invoke<UpdateInfo>('check_update');
+      if (info.latestVersion && versionNewer(info.latestVersion, version)) newer = info.latestVersion;
+    } catch { /* 检查失败不影响已经下好的包 */ }
+    if (newer) {
+      downloadedVersion = null;
+      saveResult({ at: Date.now(), available: true, version: newer, message: `发现新版本 v${newer}` });
+      notify(`已下载 v${version}，但远端已更新到 v${newer}，请重新下载`);
+    } else {
+      downloadedVersion = version;
+      saveResult({ at: Date.now(), available: true, version, message: `v${version} 已下载，点「安装」开始安装` });
+      notify(`v${version} 下载完成，点「安装」开始安装`);
+    }
   } catch (e) {
     const msg = msgOf(e);
     if (msg.includes('已是最新')) {

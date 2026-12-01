@@ -32,7 +32,9 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: '22.23.4'
+  # Node 26.14.0 是当前 Active LTS（Lithium，2026-11-30 发布）。
+  # 22 已进入维护期，20 早已 EOL：CI 跟着 LTS 走，别让打包装在没人修的运行时上。
+  NODE_VERSION: '26.14.0'
 
 jobs:
   # tag 或手动填了 tag 才发 Release；PR 和留着空的手动触发只出 artifact
@@ -464,11 +466,10 @@ jobs:
           set -euo pipefail
           V="${TAG#v}"
           GH_REL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          GITEE_REL="https://gitee.com/huaxudong/desk-alarm/releases/download/${TAG}"
 
           # 签名内容从 GitHub Release 附件里读
           sig() {
-            curl -fsSL "${GH_REL}/$1" | tr -d '\r\n'
+            curl -fsSL --connect-timeout 30 --max-time 60 "${GH_REL}/$1" | tr -d '\r\n'
           }
 
           WIN_SIG="$(sig "desk-alarm_${V}_x64-setup.exe.sig")"
@@ -482,16 +483,18 @@ jobs:
 
           NOTES="$(gh release view "$TAG" --json body -q .body | head -c 500)"
 
-          # URL 用 Gitee：客户端主通道是它，国内直连快。
-          # 插件会按这里的 URL 下载，签名校验仍由 tauri.conf.json 的 pubkey 兜着，
-          # 所以"URL 指向镜像"不等于"放弃验签"
+          # URL 指向 GitHub：这份清单就是"降级通道"。
+          # 只把清单本身放在 GitHub、附件 URL 却写 Gitee，等于没有降级 ——
+          # 镜像一旦清掉旧附件，客户端换成 GitHub 清单一读，地址还是那个 404 的。
+          # Gitee 那份由 gitee-release job 改写成 Gitee 地址后上传。
+          # 签名校验仍由 tauri.conf.json 的 pubkey 兜着，URL 走哪边都不影响
           jq -n \
             --arg v "$V" \
             --arg notes "$NOTES" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg winUrl "${GITEE_REL}/desk-alarm_${V}_x64-setup.exe" \
+            --arg winUrl "${GH_REL}/desk-alarm_${V}_x64-setup.exe" \
             --arg winSig "$WIN_SIG" \
-            --arg androidUrl "${GITEE_REL}/desk-alarm_${V}_android-universal.apk" \
+            --arg androidUrl "${GH_REL}/desk-alarm_${V}_android-universal.apk" \
             '{
               version: $v,
               notes: $notes,
@@ -582,16 +585,37 @@ jobs:
         run: |
           set -uo pipefail
           API="https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}"
+          # 所有请求都带连接/总超时：Gitee 偶发挂住，裸 curl 会把 job 拖到
+          # 6 小时上限（没有任何输出，看不出卡在哪一步）
+          CT="--connect-timeout 30"
 
           # Release 说明直接复用 GitHub 那份，两边内容不会分叉
           BODY="$(gh release view "$TAG" --json body -q .body || true)"
           [ -n "$BODY" ] || BODY="桌面提醒工具（Windows 安装版）。国内高速下载。"
 
+          # 0. 清单里的下载地址改写成 Gitee。
+          #    GitHub 上那份保持指向 GitHub（那是降级通道），Gitee 这份指向镜像：
+          #    "清单在镜像、包在 GitHub"会让降级链路形同虚设。
+          if [ -f assets/latest.json ]; then
+            if jq --arg to "https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download/${TAG}" \
+              '(.platforms[]?.url) |= sub("^https://github\\.com/[^/]+/[^/]+/releases/download/[^/]+/"; $to + "/")' \
+              assets/latest.json > assets/latest.json.tmp; then
+              mv assets/latest.json.tmp assets/latest.json
+              echo "Gitee 清单："
+              cat assets/latest.json
+            else
+              rm -f assets/latest.json.tmp
+              echo "::error::改写 latest.json 失败，本次不上传该文件（Gitee 清单会继续指向 GitHub）"
+            fi
+          else
+            echo "::error::assets 里没有 latest.json，Gitee 侧不会更新清单"
+          fi
+
           # 1. 建 Release。用 multipart form 而不是 JSON：Gitee 对 application/json
           #    的 POST 有概率被 WAF 拦成 400，form 一直正常；顺带也免了正文里
           #    中文换行的编码问题。
           ID=""
-          CREATE="$(curl -sS -X POST "${API}/releases" \
+          CREATE="$(curl -sS $CT --max-time 120 -X POST "${API}/releases" \
             -F "access_token=${GITEE_TOKEN}" \
             -F "tag_name=${TAG}" \
             -F "target_commitish=main" \
@@ -604,9 +628,9 @@ jobs:
           # 2. 没拿到 id 说明已存在（补包重跑），查出来复用并刷新说明
           if [ -z "$ID" ]; then
             echo "创建未返回 id，查已有 Release（$TAG）..."
-            ID="$(curl -sS "${API}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}" | jq -r '.id // empty' || true)"
+            ID="$(curl -sS $CT --max-time 60 "${API}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}" | jq -r '.id // empty' || true)"
             if [ -n "$ID" ]; then
-              curl -sS -X PATCH "${API}/releases/${ID}" \
+              curl -sS $CT --max-time 120 -X PATCH "${API}/releases/${ID}" \
                 -F "access_token=${GITEE_TOKEN}" \
                 -F "tag_name=${TAG}" \
                 -F "name=DeskAlarm ${TAG}" \
@@ -622,20 +646,57 @@ jobs:
             exit 1
           fi
 
-          # 4. 逐个上传。Gitee 这边同名附件会 400，先删旧的再传
+          # 3.5 配额：Gitee 免费仓库所有 Release 附件合计只有 1GB。
+          #     先删掉"比当前版本更早"的附件，只保留当前版 + 上一版。
+          #     只往前清，所以给老版本补包时不会误删已经发布的新版。
+          RELS="$(curl -sS $CT --max-time 60 "${API}/releases?access_token=${GITEE_TOKEN}&per_page=100" || true)"
+          PRUNE="$(printf '%s' "$RELS" | jq -r --argjson cur "$ID" '
+            if type == "array" then
+              (map(select(.id == $cur)) | .[0].created_at // "") as $cur_at
+              | map(select(.id != $cur and (.created_at // "") < $cur_at))
+              | sort_by(.created_at // "") | reverse
+              | .[1:] | .[].id
+            else empty end' 2>/dev/null || true)"
+          if [ -n "$PRUNE" ]; then
+            for rid in $PRUNE; do
+              old_ids="$(curl -sS $CT --max-time 60 "${API}/releases/${rid}/attach_files?access_token=${GITEE_TOKEN}" \
+                | jq -r 'if type == "array" then .[]?.id else empty end' || true)"
+              for aid in $old_ids; do
+                code="$(curl -sS $CT --max-time 60 -o /dev/null -w '%{http_code}' -X DELETE \
+                     "${API}/releases/${rid}/attach_files/${aid}?access_token=${GITEE_TOKEN}" || true)"
+                case "$code" in
+                  2*) echo "已清理旧版本附件 release=${rid} file=${aid}" ;;
+                  *) echo "::warning::清理旧附件失败 release=${rid} file=${aid}（HTTP ${code:-000}，配额可能吃紧）" ;;
+                esac
+              done
+            done
+          else
+            echo "没有需要清理的旧版本附件"
+          fi
+
+          # 4. 逐个上传。Gitee 这边同名附件会 400，先删旧的再传。
+          #    先小后大（清单/签名在前、安装包在后），单个文件失败不打断其余文件，
+          #    全部跑完再统一报错 —— 一次发版只补传一个文件，不该重来一遍。
           ok=0
-          for f in assets/*; do
+          failed=""
+          while IFS=$'\t' read -r _size f; do
             [ -f "$f" ] || continue
             n="$(basename "$f")"
-            for old in $(curl -sS "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
-                           | jq -r --arg n "$n" '.[] | select(.name == $n) | .id' || true); do
-              curl -sS -X DELETE "${API}/releases/${ID}/attach_files/${old}?access_token=${GITEE_TOKEN}" || true
+            # 源码 zip/tar.gz 是 GitHub 自动生成的，Gitee 这边也用不上，别占配额
+            case "$n" in
+              *.tar.gz|*.tgz|*.zip) echo "跳过源码归档 $n"; continue ;;
+            esac
+
+            for old in $(curl -sS $CT --max-time 60 "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
+                           | jq -r --arg n "$n" 'if type == "array" then .[] | select(.name == $n) | .id else empty end' || true); do
+              curl -sS $CT --max-time 60 -o /dev/null -X DELETE \
+                "${API}/releases/${ID}/attach_files/${old}?access_token=${GITEE_TOKEN}" || true
             done
 
             uploaded=0
             for attempt in 1 2 3; do
               echo "上传 $n（第 $attempt 次）"
-              resp="$(curl -sS -X POST "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
+              resp="$(curl -sS $CT --max-time 900 -X POST "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
                        -F "access_token=${GITEE_TOKEN}" \
                        -F "file=@${f};filename=${n};type=application/octet-stream" || true)"
               if printf '%s' "$resp" | jq -e '.id or .browser_download_url' >/dev/null 2>&1; then
@@ -648,33 +709,42 @@ jobs:
             done
 
             if [ "$uploaded" != "1" ]; then
-              echo "::error::$n 三次上传均失败，Gitee Release ${TAG} 缺少该文件。请手动到 Gitee 后台补传，或删除该 Release 重跑。"
-              exit 1
+              echo "::error::$n 三次上传均失败"
+              failed="$failed $n"
             fi
-          done
+          done < <(find assets -maxdepth 1 -type f -printf '%s\t%p\n' | sort -n)
 
+          if [ -n "$failed" ]; then
+            echo "::error::Gitee Release ${TAG} 缺少附件:${failed}。其余文件已上传；请重跑本 job 补传，或手动到 Gitee 后台补。"
+            exit 1
+          fi
           if [ "$ok" -eq 0 ]; then
             echo "::error::assets 目录为空，没有任何附件上传"
             exit 1
           fi
           echo "Gitee Release ${TAG} 同步完成（${ok} 个附件）"
 
-      # latest.json 里的 URL 指向 Gitee，而"清单传上去了"不代表"包也传上去了"。
-      # 两者不同步时客户端已经判定有新版、点下去却 404 —— 比没有更新更难排查。
-      # Android APK 不在 latest.json 里（移动端没有 updater 插件），单独校验。
+      # latest.json 里的 URL 指向 Gitee（Gitee 那份已在上面改写），而
+      # "清单传上去了"不代表"包也传上去了"。两者不同步时客户端已经判定有新版、
+      # 点下去却 404 —— 比没有更新更难排查。Android APK 不在 latest.json 的
+      # windows 条目里，单独校验。
       - name: 校验镜像上的下载地址
         if: ${{ steps.token.outputs.ok == 'true' }}
         run: |
           set -uo pipefail
+          # set -u 不含 -e：缺清单时 jq 报错但循环会空跑通过，这里必须先挡住
+          [ -s assets/latest.json ] || { echo "::error::assets/latest.json 缺失或为空，无法校验镜像"; exit 1; }
+          jq -e . assets/latest.json >/dev/null 2>&1 || { echo "::error::assets/latest.json 不是合法 JSON"; exit 1; }
           base="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download/${TAG}"
           names="$(jq -r '.platforms[].url' assets/latest.json | sed "s|.*/||")"
           for f in assets/*.apk; do
             [ -f "$f" ] && names="$names $(basename "$f")"
           done
+          [ -n "$names" ] || { echo "::error::清单里没有任何平台下载地址，无法校验镜像"; exit 1; }
           bad=""
           for name in $names; do
             # curl 即使拿到 200 也可能在收尾时非零退出，不能再拼一个 000 上去误判失败
-            code="$(curl -sS -o /dev/null -w '%{http_code}' -L --max-time 30 "${base}/${name}" || true)"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' -L --connect-timeout 30 --max-time 60 "${base}/${name}" || true)"
             case "$code" in
               200*) echo "OK ${name}" ;;
               *) echo "::error::镜像上 ${name} 不可下载（HTTP ${code:-000}）"; bad="1" ;;

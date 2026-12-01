@@ -2,7 +2,7 @@
 
 桌面端自带版本检查：**Gitee 优先、GitHub 降级**。入口是顶栏「更新」按钮。
 
-涉及文件：`app/src-tauri/src/update.rs`（Rust）、`app/src/ui/main.ts`（按钮）。
+涉及文件：`app/src-tauri/src/update.rs`（Rust）、`app/src/about.ts`（「关于」面板的检查 / 下载 / 安装按钮）。
 
 ## 为什么不用插件内置的 `endpoints` 轮询
 
@@ -33,6 +33,41 @@ Gitee 的 `/releases/latest/download/latest.json` 在本仓库实测返回 404�
 - 探测到 GitHub 更新 ⇒ **用**它（镜像在骗人，用户必须能更新）
 - 探测失败 ⇒ **维持**「已是最新」（拿不到证据不等于有更新；
   反过来处理会让断网时凭空提示有新版，比不检查更糟）
+
+两边的 `latest.json` **不是同一份内容**：
+
+- GitHub Release 上的清单，下载地址指向 GitHub 自己的附件 —— 它是降级通道，
+  只把清单放 GitHub、URL 却写 Gitee，等于一降级就 404；
+- Gitee Release 上的清单，由 `build.yml` 的 `gitee-release` job 把地址改写成 Gitee，
+  国内用户走主通道。
+
+## 镜像清附件之后：地址探活与换边
+
+Gitee 免费仓库所有 Release 附件合计只有 1GB，发版时会删掉更早版本的附件
+（只保留当前版 + 上一版，见 `build.yml`）。于是会出现这种情况：
+
+> 昨天检查到 v2.0，今天发了 v2.4，Gitee 上 v2.0 的附件已经没了。
+
+客户端为此有三道兜底，任何一道都不依赖"用户记得重新检查"：
+
+1. **检查阶段探活**：清单里的安装包地址在 Gitee 上时，`HEAD` 一次确认附件还在；
+   不在就换成 GitHub 上的同名同版本附件，并在提示里写明"镜像附件缺失"。
+   GitHub 是源站，不探活，省一次往返。
+2. **下载阶段换边**：真下载失败（404 / 连接中断）时，先把同一个版本的
+   地址换成镜像对端再下一次（两个 Release 的附件是同一份字节，签名仍然对得上）。
+3. **重新解析**：还失败就重新问一次最新发行版并重试 —— 期间发了新版就直接下新版，
+   清单回退到更旧版本则拒绝，避免降级。
+
+`download_update` 返回的是**实际下到的版本号**，不是点按钮时面板上那个；
+前端拿到后会重新核对一次版本，避免"下载 v2.0、面板写 v2.4"。
+
+安卓端不用 Tauri updater，下载地址由 Kotlin 的 DownloadManager 直接用，
+所以前端在点"下载并安装"时会**先重新 `check_update`** 再取地址 ——
+缓存里的 URL 会随着镜像清附件失效，不能直接复用。
+
+已下载但还没安装的包也会校验版本：`install_update` 只在待安装版本
+高于当前运行版本时才执行；点了「安装」还会再问一次远端，
+已经有更新版本就拒绝并让用户重新下载（断网时这一步跳过，包本身有签名校验）。
 
 ## 为什么用官方插件而不是自己下载安装
 
@@ -67,6 +102,20 @@ cd app && npx tauri signer generate --ci -w ~/.tauri/deskalarm.key
 「版本 + 各平台的 url 与 signature」拼成静态 JSON 上传到 Release，
 客户端才读得到。格式见 Tauri 官方文档的 Static JSON File 一节。
 
+`latest-json` job 生成的清单里 URL 指向 **GitHub**；`gitee-release` job
+从 GitHub 下载附件后，把清单里的地址改写成 **Gitee** 再传上去（`jq` 替换前缀）。
+两份清单的版本号与签名完全相同，只有附件地址不同。
+
+已经发布过的旧版本（比如 v2.4.0）在 GitHub 上的清单仍写着 Gitee 地址；
+客户端下载失败时会自己把 Gitee 地址换成 GitHub 的同名附件，不需要补发热修版本。
+
+## Gitee 配额
+
+Gitee 免费仓库所有 Release **附件合计 1GB**，超了当天就没法再传。
+`gitee-release` 每次发版都会先删掉"比当前版本更早"的 Release 附件，
+只保留当前版和上一版；源码 zip/tar.gz 不往 Gitee 传。
+上传按体积从小到大，单个文件失败不打断其余文件，最后统一报错。
+
 
 ## 安卓端在线更新（应用内检查 + 下载安装）
 
@@ -75,6 +124,7 @@ cd app && npx tauri signer generate --ci -w ~/.tauri/deskalarm.key
 - `update.rs` 的 `platform_key()` 在 android 上返回 `android`，从 latest.json 读 android 条目的 APK 下载地址；APK 靠 Android 正式签名防篡改，清单里 signature 可为空（`needs_signature()`）
 - `ApkInstallerPlugin.kt`（gen/android 下）：用系统 `DownloadManager` 下载 APK，完成后经 FileProvider + `ACTION_INSTALL_PACKAGE` 调起系统安装器；Android 8+ 需用户授予「安装未知应用」权限（插件会引导到设置页）
 - 移动端设置页「应用更新」分组：`check_update` 检查版本，有新版本则 `invoke('plugin:apk-installer|download_and_install', {url, fileName})`
-- CI（`build.yml`）的 latest-json job 在清单里加 `android` 条目，URL 指向 Gitee 的 `desk-alarm_<版本>_android-universal.apk`
+- 点「下载并安装」前会重新 `check_update` 再取地址：镜像清理旧附件后，上次检查拿到的 URL 可能已经 404
+- CI（`build.yml`）的 latest-json job 在清单里加 `android` 条目，URL 先指向 GitHub 的 `desk-alarm_<版本>_android-universal.apk`，Gitee 那份清单在上传前改写成 Gitee 地址
 
 注意：只有推 `v*` tag 触发 CI 重新生成 latest.json 后，android 条目才会出现在清单里；在此之前真机检查更新会提示「清单里没有当前平台（android）的安装包」，属正常现象。
