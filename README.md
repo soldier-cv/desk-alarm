@@ -160,7 +160,12 @@ npm run tauri:dev
 |---|---|---|
 | 服务端 | Woodpecker（`.woodpecker.yaml`） | 构建 api 镜像推 registry，`docker compose` 拉起并等健康检查 |
 | 客户端 | GitHub Actions（`.github/workflows/build.yml`） | 打 Windows NSIS 安装包 + Android 签名 APK，建 Release 挂上去 |
-| Gitee 镜像 | GitHub Actions（`sync-gitee.yml`） | 推 tag 到 Gitee，建同名 Release，同步安装包 / APK |
+| Gitee 源码镜像 | GitHub Actions（`sync-gitee.yml`） | 只推 main 分支源码到 Gitee，不碰 tag 和 Release |
+| Gitee Release | GitHub Actions（`build.yml` 的 `gitee-release`） | 推 tag 到 Gitee，建同名 Release，同步安装包 / APK / 清单 |
+
+`gitee-release` 的 APK 上传走跨境链路，实测只有 10~16 KB/s，26 MB 要 30~45 分钟，
+所以那条上传的超时给到 2 小时、job 给 5 小时，别按"卡住 15 分钟就该重来"去调小。
+详见 `docs/update.md` 的「上传慢不是故障」。
 
 ```bash
 git tag v2.0.2
