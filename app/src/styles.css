@@ -585,6 +585,25 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .ed-saved { font-size: 11.5px; color: var(--md-on-surface-muted); }
 .ed-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
 
+/* 归档只读：整块压到次要色，控件禁用后不再有 hover / focus 暗示 */
+.ed-locked {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 14px; padding: 9px 11px;
+  border-radius: var(--shape-sm);
+  background: var(--md-surface-container);
+  border: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface-muted); font-size: 12px; line-height: 1.5;
+}
+.ed-locked svg { flex: none; }
+.ed-body :disabled { color: var(--md-on-surface-muted); cursor: default; }
+.ed-body .ed-title-input:disabled,
+.ed-body .step-text:disabled,
+.ed-body .ed-textarea:disabled { border-color: var(--md-outline-variant); background: var(--md-surface-container-low); }
+.ed-body .seg-locked { opacity: .75; }
+.ed-body .seg-locked button { cursor: default; }
+/* 重复规则的参数行没有 disabled 语义（chip 是按钮），整块压暗并挡住交互 */
+.ed-locked-block { opacity: .6; pointer-events: none; }
+
 .fld { margin-bottom: 18px; }
 .fld > label {
   display: block; font-size: 11.5px; font-weight: 600;
@@ -627,6 +646,8 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .when-edit { font-size: 11.5px; color: var(--md-on-surface-variant); flex: none; }
 .when-btn:hover { border-color: var(--md-primary); }
 .when-btn:hover .when-edit { color: var(--md-primary); }
+.when-btn:disabled, .when-btn:disabled:hover { border-color: var(--line-input); cursor: default; }
+.when-btn:disabled .when-edit { display: none; }
 
 /* 步骤清单 */
 .steps { display: flex; flex-direction: column; gap: 6px; }
@@ -643,6 +664,7 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   transition: background .12s var(--ease), border-color .12s var(--ease);
 }
 .step input[type="checkbox"]:checked { background: var(--md-tertiary); border-color: var(--md-tertiary); }
+.step input[type="checkbox"]:disabled { cursor: default; opacity: .85; }
 .step input[type="checkbox"]:checked::after {
   content: ""; position: absolute; left: 5px; top: 2px;
   width: 4.5px; height: 8.5px; border: solid var(--md-on-tertiary);
@@ -843,7 +865,9 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .tk {
   height: 100dvh; display: flex; flex-direction: column;
   background: var(--md-surface);
+  /* 无边框窗口由系统按 8px 裁圆角；这里必须同半径裁切，否则方角警示条会顶掉左上角描边 */
   border: 2px solid var(--md-primary);
+  border-radius: var(--shape-sm); overflow: hidden;
 }
 .tk-warn {
   flex: none; position: relative; display: flex; align-items: center; height: 82px; overflow: hidden;
@@ -854,20 +878,23 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .38;
   background: repeating-linear-gradient(45deg, var(--warn-stripe) 0 22px, transparent 22px 44px);
 }
-.tk-warn-label {
-  position: relative; z-index: 2; flex: none; align-self: stretch;
-  display: flex; align-items: center; gap: 8px;
-  padding: 0 20px; background: var(--warn-bg-deep);
-  font: 800 15px var(--mono); letter-spacing: .1em;
+.tk-warn-ico { position: relative; display: inline-flex; color: var(--warn-on); animation: tk-warn-beat 2.6s ease-in-out infinite; }
+@keyframes tk-warn-beat {
+  0%, 52%, 100% { transform: scale(1); }
+  64% { transform: scale(1.12); }
+  76% { transform: scale(1); }
 }
-.tk-warn-track { position: relative; z-index: 1; flex: 1; overflow: hidden; white-space: nowrap; }
-.tk-warn-text {
-  display: flex; flex: none; width: max-content;
-  font: 700 38px/1 var(--mono); letter-spacing: .12em; text-shadow: 0 2px 0 var(--warn-shadow);
-  animation: tk-warn-slide 14s linear infinite;
+/* 副本按窗口宽度动态补足（见 takeover.ts），整体左移一个副本宽度即回到原位，循环无空档 */
+.tk-warn-track { position: relative; z-index: 1; flex: 1; min-width: 0; overflow: hidden; }
+.tk-warn-run { display: flex; width: max-content; animation: tk-warn-slide var(--tk-warn-dur, 16s) linear infinite; }
+.tk-warn-copy {
+  flex: none; display: flex; align-items: center; gap: 26px; padding-right: 26px;
+  font: 700 38px/1 var(--mono); letter-spacing: .12em; white-space: nowrap;
+  text-shadow: 0 2px 0 var(--warn-shadow);
 }
-.tk-warn-text span { flex: none; padding-right: 48px; }
-@keyframes tk-warn-slide { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.tk-warn-copy i { font-style: normal; opacity: .62; }
+.tk-warn-copy svg { flex: none; }
+@keyframes tk-warn-slide { from { transform: translateX(0); } to { transform: translateX(calc(-100% / var(--tk-warn-n, 2))); } }
 
 .tk-main { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 34px 18px; }
 .tk-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -956,5 +983,5 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   /* 警示条是强提醒的主信号，系统开了减少动态效果也要继续滚 */
-  .tk-warn-text { animation: tk-warn-slide 14s linear infinite !important; }
+  .tk-warn-run { animation: tk-warn-slide var(--tk-warn-dur, 16s) linear infinite !important; }
 }

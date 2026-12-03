@@ -627,6 +627,9 @@ function renderDetail() {
   const dueText = p.dueAt === null ? '未设截止' : `${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`;
   const rawLead = (p as { startLead?: StartLead }).startLead;
   const lead = rawLead ?? 'due';
+  // 归档是终点：字段全部只读，只留克隆与永久删除
+  const locked = p.status === 'archived';
+  const ro = locked ? ' disabled' : '';
 
   host.innerHTML = `
   <div class="detail-wrap">
@@ -636,32 +639,33 @@ function renderDetail() {
       <button type="button" class="btn sm tonal" id="clone" data-id="${esc(p.id)}">${ICO.clone(15)}克隆</button>
     </div>
     <div class="detail-scroll">
+      ${locked ? `<div class="detail-locked">${ICO.archive(14)}<span>已归档，只读。需要继续推进请点「克隆」新建一条。</span></div>` : ''}
       <div class="set-group">
         <h3>事项内容</h3>
-        <textarea class="input" id="d-text" rows="2">${esc(p.text)}</textarea>
+        <textarea class="input" id="d-text" rows="2"${ro}>${esc(p.text)}</textarea>
         <div class="detail-meta">${esc(dueLabel(p))} · ${esc(staleLabel(p))}</div>
       </div>
 
       <div class="set-group">
         <h3>项目 / 轨道</h3>
-        <input class="input" id="d-project" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修（只用于计划页汇总）" autocomplete="off">
+        <input class="input" id="d-project" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修（只用于计划页汇总）" autocomplete="off"${ro}>
       </div>
 
       <div class="set-group">
         <h3>提醒类型与截止</h3>
         <div class="seg" style="margin-bottom:12px">
-          <button type="button" class="${p.strength === 'weak' ? 'on' : ''}" data-strength="weak">弱提醒</button>
-          <button type="button" class="${p.strength === 'strong' ? 'on hot' : ''}" data-strength="strong">${ICO.bolt(14)}强提醒</button>
+          <button type="button" class="${p.strength === 'weak' ? 'on' : ''}" data-strength="weak"${ro}>弱提醒</button>
+          <button type="button" class="${p.strength === 'strong' ? 'on hot' : ''}" data-strength="strong"${ro}>${ICO.bolt(14)}强提醒</button>
         </div>
         <div class="due-row">
-          <button type="button" class="due-btn" id="d-due">
+          <button type="button" class="due-btn" id="d-due"${ro}>
             <span class="mono">${esc(dueText)}</span>
-            <span class="set-val">修改</span>
+            ${locked ? '' : '<span class="set-val">修改</span>'}
           </button>
-          ${p.dueAt !== null ? `<button type="button" class="btn icon-btn ghost" id="d-due-clear" aria-label="清除截止">${ICO.close(16)}</button>` : ''}
+          ${p.dueAt !== null && !locked ? `<button type="button" class="btn icon-btn ghost" id="d-due-clear" aria-label="清除截止">${ICO.close(16)}</button>` : ''}
         </div>
         <h3 style="margin-top:14px">提前出现在今日</h3>
-        <select class="m-select" id="d-start-lead">
+        <select class="m-select" id="d-start-lead"${ro}>
           ${([['due', '只在截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在就开始']] as Array<[StartLead, string]>)
             .map(([v, label]) => `<option value="${v}" ${lead === v ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
@@ -673,39 +677,39 @@ function renderDetail() {
         <h3>步骤清单</h3>
         ${p.steps.length ? p.steps.map((s) => `
           <div class="step ${s.state === 'done' ? 'done' : ''}">
-            <label class="step-chk-wrap"><input type="checkbox" data-step="${esc(s.id)}" ${s.state === 'done' ? 'checked' : ''}></label>
-            <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字">
-            <button type="button" class="step-del" data-step-del="${esc(s.id)}" aria-label="删除步骤">${ICO.close(16)}</button>
+            <label class="step-chk-wrap"><input type="checkbox" data-step="${esc(s.id)}" ${s.state === 'done' ? 'checked' : ''}${ro}></label>
+            <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字"${ro}>
+            ${locked ? '' : `<button type="button" class="step-del" data-step-del="${esc(s.id)}" aria-label="删除步骤">${ICO.close(16)}</button>`}
           </div>`).join('')
           : '<div class="set-val">还没有步骤，拆小后更容易迈出第一步。</div>'}
-        <div class="add-step">
+        ${locked ? '' : `<div class="add-step">
           <input class="input" id="new-step" placeholder="加一个步骤">
           <button type="button" class="btn tonal" id="add-step">添加</button>
-        </div>
+        </div>`}
       </div>
 
       <div class="set-group">
         <h3>备注</h3>
-        <textarea class="input" id="note" rows="3" placeholder="补充上下文或线索">${esc(p.note ?? '')}</textarea>
-        <button type="button" class="btn tonal block" id="save-note" style="margin-top:10px">保存备注</button>
+        <textarea class="input" id="note" rows="3" placeholder="补充上下文或线索"${ro}>${esc(p.note ?? '')}</textarea>
+        ${locked ? '' : '<button type="button" class="btn tonal block" id="save-note" style="margin-top:10px">保存备注</button>'}
       </div>
 
       <div class="set-group">
         <h3>重复规则</h3>
-        <select id="rule-freq" class="m-select">
+        <select id="rule-freq" class="m-select"${ro}>
           ${(Object.keys(FREQ_LABEL) as Array<keyof typeof FREQ_LABEL>).map((f) =>
             `<option value="${f}" ${freq === f ? 'selected' : ''}>${FREQ_LABEL[f]}</option>`).join('')}
         </select>
-        <div id="m-rule-extra">
+        <div id="m-rule-extra" class="${locked ? 'ed-locked-block' : ''}">
           ${fieldsFor(freq).includes('weekday') ? `
             <div class="wd-chips" id="m-wd-chips">
-              ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${pickedDays.has(i) ? ' on' : ''}" data-wd="${i}">周${w}</button>`).join('')}
+              ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${pickedDays.has(i) ? ' on' : ''}" data-wd="${i}"${ro}>周${w}</button>`).join('')}
             </div>
             <input type="hidden" id="rule-byday" value="${esc(rf.byWeekday)}">` : ''}
-          ${fieldsFor(freq).includes('month') ? `<input class="input" id="rule-bymonth" type="number" min="1" max="12" value="${esc(rf.byMonth)}" placeholder="月份 1-12" style="margin-top:8px">` : ''}
-          ${fieldsFor(freq).includes('monthday') ? `<input class="input" id="rule-bymonthday" type="number" min="1" max="31" value="${esc(rf.byMonthday)}" placeholder="几号 (1-31)" style="margin-top:8px">` : ''}
+          ${fieldsFor(freq).includes('month') ? `<input class="input" id="rule-bymonth" type="number" min="1" max="12" value="${esc(rf.byMonth)}" placeholder="月份 1-12" style="margin-top:8px"${ro}>` : ''}
+          ${fieldsFor(freq).includes('monthday') ? `<input class="input" id="rule-bymonthday" type="number" min="1" max="31" value="${esc(rf.byMonthday)}" placeholder="几号 (1-31)" style="margin-top:8px"${ro}>` : ''}
         </div>
-        <button type="button" class="btn tonal block" id="save-rule" style="margin-top:10px">保存重复规则</button>
+        ${locked ? '' : '<button type="button" class="btn tonal block" id="save-rule" style="margin-top:10px">保存重复规则</button>'}
       </div>
 
       <div class="set-group">
@@ -745,7 +749,8 @@ function renderDetail() {
     if (val !== (p.project ?? null)) void patchPursuit(p, { project: val });
   });
 
-  host.querySelector('#d-due')!.addEventListener('click', () => {
+  host.querySelector('#d-due')?.addEventListener('click', () => {
+    if (locked) return;
     openDateTimePicker({
       initial: p.dueAt,
       now: serverNow(),
@@ -755,7 +760,8 @@ function renderDetail() {
     });
   });
   host.querySelector('#d-due-clear')?.addEventListener('click', () => void patchPursuit(p, { dueAt: null }));
-  host.querySelector<HTMLSelectElement>('#d-start-lead')!.addEventListener('change', (ev) => {
+  host.querySelector<HTMLSelectElement>('#d-start-lead')?.addEventListener('change', (ev) => {
+    if (locked) return;
     void patchPursuit(p, { startLead: (ev.currentTarget as HTMLSelectElement).value as StartLead });
   });
 
@@ -790,11 +796,11 @@ function renderDetail() {
       }).catch((e) => toast(msgOf(e)));
     };
   });
-  host.querySelector('#add-step')!.addEventListener('click', () => void addMobileStep(p));
-  host.querySelector<HTMLInputElement>('#new-step')!.addEventListener('keydown', (ev) => {
+  host.querySelector('#add-step')?.addEventListener('click', () => void addMobileStep(p));
+  host.querySelector<HTMLInputElement>('#new-step')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') void addMobileStep(p);
   });
-  host.querySelector('#save-note')!.addEventListener('click', () => {
+  host.querySelector('#save-note')?.addEventListener('click', () => {
     const note = (host.querySelector('#note') as HTMLTextAreaElement).value;
     void api.update(p.id, { note: note || null, version: versionOf(p) })
       .then(() => toast('备注已保存')).catch((e) => toast(msgOf(e)));
@@ -837,7 +843,7 @@ function renderDetail() {
     bindWeekdayChips();
   });
 
-  host.querySelector('#save-rule')!.addEventListener('click', () => {
+  host.querySelector('#save-rule')?.addEventListener('click', () => {
     const val = (sel: string) => host.querySelector<HTMLInputElement>(sel)?.value?.trim() ?? '';
     const fields = {
       byWeekday: val('#rule-byday'), byMonthday: val('#rule-bymonthday'), byMonth: val('#rule-bymonth'),

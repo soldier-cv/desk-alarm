@@ -968,6 +968,9 @@ function renderEditor() {
   const due = p.dueAt === null ? '未设截止' : `${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`;
   const rawLead = (p as { startLead?: StartLead }).startLead;
   const lead = rawLead ?? 'due';
+  // 归档是终点：字段全部只读，只留克隆与删除，避免在归档记录上继续「修」
+  const locked = p.status === 'archived';
+  const ro = locked ? ' disabled' : '';
   const secBtns: string[] = [];
   for (const a of (['later', 'smaller'] as FollowupAction[])) {
     if (actionsFor(p.status).includes(a)) {
@@ -982,31 +985,32 @@ function renderEditor() {
       <button type="button" class="btn icon-only sm" data-act="close-editor" title="收起详情 (Esc)" aria-label="收起详情">${ICO.close(16)}</button>
     </div>
     <div class="ed-body">
+      ${locked ? `<div class="ed-locked">${ICO.archive(15)}<span>已归档，只读。需要继续推进请点「克隆」新建一条。</span></div>` : ''}
       <div class="fld"><label for="f-text">事项内容</label>
-        <textarea class="ed-title-input" id="f-text" rows="2">${esc(p.text)}</textarea></div>
+        <textarea class="ed-title-input" id="f-text" rows="2"${ro}>${esc(p.text)}</textarea></div>
 
       <div class="fld"><label for="f-project">项目 / 轨道 <span class="hint-inline">只用于计划页汇总，不额外提醒</span></label>
-        <input class="input" id="f-project" list="project-list" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修" autocomplete="off">
+        <input class="input" id="f-project" list="project-list" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修" autocomplete="off"${ro}>
         <datalist id="project-list">${[...new Set(state.all.map((x) => x.project?.trim()).filter(Boolean))].map((n) => `<option value="${esc(n!)}"></option>`).join('')}</datalist></div>
 
       <div class="fld"><label>提醒类型</label>
-        <div class="seg">
-          <button type="button" data-strength="weak" class="${p.strength === 'weak' ? 'on' : ''}" title="到点发通知，未填时间默认 1 天后">弱提醒</button>
-          <button type="button" data-strength="strong" class="${p.strength === 'strong' ? 'on hot' : ''}" title="到点弹接管窗，未填时间默认 2 小时后">${ICO.bolt(13)}强提醒</button>
+        <div class="seg${locked ? ' seg-locked' : ''}">
+          <button type="button" data-strength="weak" class="${p.strength === 'weak' ? 'on' : ''}"${ro} title="到点发通知，未填时间默认 1 天后">弱提醒</button>
+          <button type="button" data-strength="strong" class="${p.strength === 'strong' ? 'on hot' : ''}"${ro} title="到点弹接管窗，未填时间默认 2 小时后">${ICO.bolt(13)}强提醒</button>
         </div></div>
 
       <div class="fld"><label>截止时间</label>
         <div class="when-wrap">
-          <button type="button" class="input when-btn" id="f-when">
+          <button type="button" class="input when-btn" id="f-when"${ro}>
             <span class="mono">${esc(due)}</span><span class="when-edit">修改</span>
           </button>
-          ${p.dueAt !== null ? `<button type="button" class="btn icon-only sm ghost" data-act="clear-due" title="清除截止">${ICO.close(14)}</button>` : ''}
+          ${p.dueAt !== null && !locked ? `<button type="button" class="btn icon-only sm ghost" data-act="clear-due" title="清除截止">${ICO.close(14)}</button>` : ''}
         </div></div>
 
       <div class="fld"><label>提前出现在今日</label>
-        <div class="seg">
+        <div class="seg${locked ? ' seg-locked' : ''}">
           ${([['due', '截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在开始']] as Array<[StartLead, string]>)
-            .map(([v, label]) => `<button type="button" data-start-lead="${v}" class="${lead === v ? 'on' : ''}">${label}</button>`).join('')}
+            .map(([v, label]) => `<button type="button" data-start-lead="${v}" class="${lead === v ? 'on' : ''}"${ro}>${label}</button>`).join('')}
         </div>
         <div class="hint">不产生额外提醒；到期仍按原规则提醒。除「现在开始」外都随截止时间移动；「现在开始」固定在创建时刻。</div>
         ${rawLead === undefined ? '<div class="hint">当前服务端未返回这个字段，保存不会生效；请先更新服务端。</div>' : ''}
@@ -1016,25 +1020,25 @@ function renderEditor() {
         <div class="steps">
           ${p.steps.length ? p.steps.map((s) => `
             <div class="step ${s.state === 'done' ? 'done' : ''}">
-              <input type="checkbox" data-step="${esc(s.id)}" ${s.state === 'done' ? 'checked' : ''} title="标记完成">
-              <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字">
-              <button type="button" class="step-del" data-step-del="${esc(s.id)}" title="删除步骤" aria-label="删除步骤">${ICO.close(14)}</button>
+              <input type="checkbox" data-step="${esc(s.id)}" ${s.state === 'done' ? 'checked' : ''}${ro} title="标记完成">
+              <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字"${ro}>
+              ${locked ? '' : `<button type="button" class="step-del" data-step-del="${esc(s.id)}" title="删除步骤" aria-label="删除步骤">${ICO.close(14)}</button>`}
             </div>`).join('')
             : '<div class="hint">拆成 2–3 个可立刻动手的小步，推进阻力会小很多。</div>'}
         </div>
-        <div class="add-step">
+        ${locked ? '' : `<div class="add-step">
           <input class="input" id="new-step" placeholder="加一个步骤，回车添加">
           <button type="button" class="btn sm tonal" data-act="add-step">添加</button>
-        </div></div>
+        </div>`}</div>
 
       <div class="fld"><label for="f-note">备注与上下文</label>
-        <textarea class="input ed-textarea" id="f-note" rows="3" placeholder="补充背景、链接或关键线索">${esc(p.note ?? '')}</textarea></div>
+        <textarea class="input ed-textarea" id="f-note" rows="3" placeholder="补充背景、链接或关键线索"${ro}>${esc(p.note ?? '')}</textarea></div>
 
       <div class="fld"><label>重复规则</label>
-        <button type="button" class="input trigger" id="f-freq" data-v="${freq}">
+        <button type="button" class="input trigger" id="f-freq" data-v="${freq}"${ro}>
           <span class="trigger-label">${FREQ_LABEL[freq]}</span>
           <span class="trigger-arrow">${ICO.chevronDown(15)}</span></button>
-        <div id="f-rule-extra" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
+        <div id="f-rule-extra" class="${locked ? 'ed-locked-block' : ''}" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
 
       <div class="fld"><label>跟进历史</label>
         ${state.followups.length ? `<div class="fu-list">${state.followups.map((f) => `
@@ -1885,6 +1889,10 @@ function onEditorClick(ev: Event) {
   }
   if (!p) return;
 
+  // 归档只读：除了克隆、删除与「更多」菜单，其余写操作一律拦下
+  if (p.status === 'archived' &&
+      !['clone', 'delete', 'more', 'close-editor'].includes(t.dataset.act ?? '')) return;
+
   const savePatch = (patch: Record<string, unknown>) => {
     const cur = findPursuit(p.id) ?? p;
     void api.update(cur.id, { ...patch, version: versionOf(cur) })
@@ -1989,7 +1997,8 @@ function onEditorKeydown(ev: KeyboardEvent) {
 function onEditorInput(ev: Event) {
   const t = ev.target as HTMLInputElement | HTMLTextAreaElement;
   const p = findPursuit(state.selected);
-  if (!p || (t.id !== 'f-text' && t.id !== 'f-note' && t.id !== 'f-project')) return;
+  if (!p || p.status === 'archived') return;
+  if (t.id !== 'f-text' && t.id !== 'f-note' && t.id !== 'f-project') return;
   const id = p.id;
   const value = t.value;
   const key = t.id === 'f-text' ? 'text' : t.id === 'f-note' ? 'note' : 'project';

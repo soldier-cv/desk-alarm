@@ -1,6 +1,6 @@
 {
   "name": "@deskalarm/app",
-  "version": "2.0.0",
+  "version": "2.5.0",
   "license": "MIT",
   "description": "DeskAlarm desktop client (Tauri 2)",
   "scripts": {

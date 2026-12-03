@@ -352,6 +352,17 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .detail-top b { font-size: 17px; font-weight: 650; flex: 1; }
 .detail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px calc(24px + env(safe-area-inset-bottom)); }
 .detail-meta { color: var(--md-on-surface-muted); font-size: 12.5px; margin: 8px 2px 14px; }
+/* 归档只读提示：与桌面 .ed-locked 同义 */
+.detail-locked {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+  padding: 10px 12px; border-radius: var(--shape-sm);
+  background: var(--md-surface-container);
+  border: 1px solid var(--md-outline-variant);
+  color: var(--md-on-surface-muted); font-size: 12.5px; line-height: 1.5;
+}
+.detail-locked svg { flex: none; }
+.detail-scroll :disabled { color: var(--md-on-surface-muted); }
+.detail-scroll .ed-locked-block { opacity: .6; pointer-events: none; }
 .detail-acts { display: flex; flex-direction: column; gap: 10px; }
 .detail-acts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .detail-acts-grid:empty { display: none; }

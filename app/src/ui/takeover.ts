@@ -24,7 +24,7 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
 
 const el = {
   root: $<HTMLDivElement>('#tk'),
-  warnLabel: $<HTMLElement>('#tk-warn-label'),
+  warnTrack: $<HTMLDivElement>('#tk-warn-track'),
   clock: $<HTMLDivElement>('#tk-clock'),
   queue: $<HTMLDivElement>('#tk-queue'),
   title: $<HTMLDivElement>('#tk-title'),
@@ -39,7 +39,27 @@ const el = {
   snooze: $<HTMLDivElement>('#tk-snooze'),
 };
 
-el.warnLabel.innerHTML = `${ICO.alert(18)}<span>WARNING</span>`;
+// 副本数量按窗口宽度补足：轨道只左移一个副本宽度，换回原点时画面完全相同，中途不留空档
+const warnCopy = `<span class="tk-warn-ico">${ICO.alert(40)}</span><span>WARNING</span><i>///</i><span>强提醒到点，必须处理</span><i>///</i>`;
+const WARN_SPEED = 150; // px/s，慢到能读、快到不显拖沓
+el.warnTrack.innerHTML = `<div class="tk-warn-run"><span class="tk-warn-copy">${warnCopy}</span></div>`;
+
+function fillWarn() {
+  const run = el.warnTrack.querySelector<HTMLElement>('.tk-warn-run');
+  if (!run) return;
+  const copy = run.firstElementChild as HTMLElement;
+  const unit = copy.getBoundingClientRect().width;
+  if (!unit) return;
+  const trackW = el.warnTrack.getBoundingClientRect().width;
+  const need = Math.max(2, Math.ceil(trackW / unit) + 1);
+  while (run.children.length < need) run.appendChild(copy.cloneNode(true));
+  while (run.children.length > need) run.lastElementChild!.remove();
+  run.style.setProperty('--tk-warn-n', String(need));
+  run.style.setProperty('--tk-warn-dur', `${unit / WARN_SPEED}s`);
+}
+fillWarn();
+window.addEventListener('resize', fillWarn);
+document.fonts?.ready.then(fillWarn);
 
 let current: Payload | null = null;
 let tickTimer: number | null = null;
@@ -94,6 +114,7 @@ function render(p: Payload) {
   el.root.classList.remove('entering');
   void el.root.offsetWidth;
   el.root.classList.add('entering');
+  fillWarn();
 
   const at = it.dueAt ?? serverNow();
   const overdueSuffix = it.dueAt !== null && it.dueAt < serverNow() ? ` · 已逾期 ${lateBy(it.dueAt)}` : '';

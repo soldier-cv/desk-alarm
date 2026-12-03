@@ -127,6 +127,12 @@ const mobileSrc = read('app/src/ui/mobile.ts');
 ok('行按钮按状态派生', /export function rowActions/.test(src.api) &&
   /rowActions\(p\.status\)/.test(src.main) && /rowActions\(p\.status\)/.test(mobileSrc));
 ok('归档可直接删除', /deletePursuit/.test(src.api) && /data-del/.test(src.main) && /data-del/.test(mobileSrc));
+ok('归档只读，不可再改', /const locked = p\.status === 'archived'/.test(src.main) &&
+  /const locked = p\.status === 'archived'/.test(mobileSrc) &&
+  /ed-locked/.test(src.main) && /ed-locked/.test(src.styles));
+ok('完成或归档时步骤一并收尾', /completeAllSteps/.test(read('server/src/repo/steps.ts')) &&
+  /completeAllSteps\(q, pursuitId, userId\)/.test(src.drive) &&
+  /completeAllSteps\(q, id, userId\)/.test(read('server/src/repo/pursuits.ts')));
 ok('底部动作按状态派生', /actionsFor\(p\.status\)\.includes\(a\)/.test(src.main));
 ok('详情底部不提供完成按钮', !/ed-foot-main/.test(src.main) && !/follow-done/.test(src.main));
 ok('全部计数等于各状态之和', /function countAll/.test(src.main) && /Object\.values\(counts\)/.test(src.main));

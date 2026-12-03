@@ -5,7 +5,7 @@ import {
   type Step, type UpdatePursuitRequest,
 } from '../../../shared/types.js';
 import { one, rows, toDt, toMs, tx, type Tx } from '../db.js';
-import { insertSteps, mapStep, type StepRow } from './steps.js';
+import { completeAllSteps, insertSteps, mapStep, type StepRow } from './steps.js';
 
 interface PursuitRow {
   id: string;
@@ -229,6 +229,9 @@ export async function updatePursuit(
     );
     if (n === 0) return false;
     if (req.deviceIds !== undefined) await replaceDevices(q, id, userId, req.deviceIds);
+    if (req.status === 'done' || req.status === 'archived') {
+      await completeAllSteps(q, id, userId);
+    }
     return true;
   });
   if (!changed) return null;
@@ -238,14 +241,21 @@ export async function updatePursuit(
 export async function setStatus(
   id: string, userId: string, status: PursuitStatus,
 ): Promise<Pursuit | null> {
-  const n = await tx((q) => q.run(
-    `UPDATE pursuits
-        SET status = $2,
-            completed_at = CASE WHEN $2 = 'done' THEN now() WHEN $2 = 'archived' THEN completed_at ELSE NULL END,
-            last_activity_at = now(), version = version + 1, updated_at = now()
-      WHERE id = $1 AND user_id = $3`,
-    [id, status, userId],
-  ));
+  const n = await tx(async (q) => {
+    const changed = await q.run(
+      `UPDATE pursuits
+          SET status = $2,
+              completed_at = CASE WHEN $2 = 'done' THEN now() WHEN $2 = 'archived' THEN completed_at ELSE NULL END,
+              last_activity_at = now(), version = version + 1, updated_at = now()
+        WHERE id = $1 AND user_id = $3`,
+      [id, status, userId],
+    );
+    // 自动归档、MCP 与 Agent 的归档/完成都走这里，步骤同样要一起收尾
+    if (changed > 0 && (status === 'done' || status === 'archived')) {
+      await completeAllSteps(q, id, userId);
+    }
+    return changed;
+  });
   if (n === 0) return null;
   return getPursuit(id, userId);
 }

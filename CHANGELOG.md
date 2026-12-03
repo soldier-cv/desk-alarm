@@ -5,9 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/).
 
-## [Unreleased]
+## [v2.5.0] - 2026-12-03
 
 ### Changed
+- 接管窗顶部警示条改为整条滚动：去掉左上固定 `WARNING` 字块（滚动文字里本来就带），警示图标跟着文字一起滚并保留轻微放大；滚动副本按窗口宽度动态补足，轨道只位移一个副本宽度，循环处画面一致，消除了原来单段 `padding-left: 100%` 造成的一段整条空白。
+- 接管窗 `.tk` 补上与系统裁切同半径的 8px 圆角与 `overflow: hidden`，修掉无边框窗口下警示条顶掉左上角橙色描边、圆角与边框错位的问题。
+- 归档记录改为只读：详情面板顶部给出说明，事项内容 / 项目 / 提醒类型 / 截止 / 提前出现在今日 / 步骤 / 备注 / 重复规则全部禁用（置灰），不再能在已归档的条目上继续改字段，只保留「克隆」与「删除」。桌面与 Android 一致。
 - Android 待机改为「唤醒计划」：原生保活服务不再常开连接，后台只挂一个精确闹钟，醒在「下一条截止前 45 秒」和「现在 + 10 分钟」里更早的那个；醒来连一次、收 `welcome`、发通知、重排、再睡。待机时 `PARTIAL_WAKE_LOCK` 完全释放，唤醒次数从 1440 次/天降到约 96 次/天，在线时长从 24 小时降到约 3 分钟/天。设计见 `docs/wake-plan.md`。
 - 到点提醒仍在服务端那一秒推送：手机醒在 `dueAt - 45s` 并连住到 `dueAt + 60s`，准时性不变；免打扰时段整段睡到 `quietEnd - 45s`，醒来连住跨过结束点接补发。
 - 应用在前台时不省电：保持常连与 60 秒心跳，界面实时、处理完立刻撤通知；退到后台才回到闹钟模式。
@@ -17,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ### Added
 - `welcome` 增加 `due`（本设备接下来最近的 10 个到点时刻）与 `overdueStrong`（逾期强提醒条数），`overdue` 每项增加服务端算好的 `level` 与 `reason`。客户端据此排唤醒、按文案去重，不必复刻复催阶梯，也不会因为计划过期而说错话。
 - 常驻通知在免打扰期间写「免打扰中，HH:MM 恢复提醒」，避免看起来像连接断了。
+
+### Fixed
+- 完成或归档推进项时，该条下所有未勾选的步骤现在会一并标记完成（`completeAllSteps`），不再留下永远做不完的残步骤；`followUp`（完成/归档）、`setStatus`（自动归档、MCP、Agent）与 `updatePursuit` 三处统一收尾。
 
 ## [v2.4.1] - 2026-12-01
 

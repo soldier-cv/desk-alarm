@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>强提醒标题条 · 无空档滚动</title>
+<style>
+/* 取自 app/src/tokens.css，两套主题同源 */
+:root {
+  color-scheme: dark;
+  --md-surface: #0E1012;
+  --md-surface-container-low: #141619;
+  --md-surface-container: #1A1D21;
+  --md-surface-container-highest: #2C3138;
+  --md-on-surface: #ECEDF0;
+  --md-on-surface-variant: #9EA4AE;
+  --md-on-surface-muted: #8E949E;
+  --md-outline: #7A808B;
+  --md-outline-variant: #262A31;
+  --md-primary: #FF6333;
+  --md-primary-hover: #FF7B52;
+  --md-on-primary: #180904;
+  --md-primary-container: #4A1C0E;
+  --md-on-primary-container: #FFD7C9;
+  --md-secondary-container: #272D36;
+  --md-on-secondary-container: #E3E7EE;
+  --md-error: #FF8A7E;
+  --md-error-container: #4E1815;
+  --state-hover: rgba(236,237,240,.07);
+  --state-press: rgba(236,237,240,.13);
+  --state-primary-line: rgba(255,99,51,.42);
+  --state-error-tint: rgba(255,138,126,.12);
+  --state-error-line: rgba(255,138,126,.34);
+  --bar-track: #252930;
+  --scroll-thumb: #2D323A;
+  --warn-bg: #C9451D;
+  --warn-bg-deep: #8C2C10;
+  --warn-on: #FFF6F2;
+  --warn-stripe: rgba(0,0,0,.32);
+  --warn-shadow: rgba(0,0,0,.38);
+  --shape-full: 9999px;
+  --shape-md: 12px;
+  --shape-xs: 4px;
+  --ease: cubic-bezier(.2,0,0,1);
+  --sans: "Segoe UI Variable Text","Segoe UI",-apple-system,system-ui,"Noto Sans SC",sans-serif;
+  --mono: "Cascadia Mono","JetBrains Mono",Consolas,"SFMono-Regular",monospace;
+}
+html[data-theme="morandi"] {
+  color-scheme: light;
+  --md-surface: #EFECE6;
+  --md-surface-container-low: #F5F2EC;
+  --md-surface-container: #E9E4DB;
+  --md-surface-container-highest: #D5CEC2;
+  --md-on-surface: #2F2B27;
+  --md-on-surface-variant: #575047;
+  --md-on-surface-muted: #5F584F;
+  --md-outline: #797165;
+  --md-outline-variant: #D5CEC2;
+  --md-primary: #8C4A3F;
+  --md-primary-hover: #9C5648;
+  --md-on-primary: #FDFBF8;
+  --md-primary-container: #F2DBD6;
+  --md-on-primary-container: #4C211A;
+  --md-secondary-container: #DFD8CB;
+  --md-on-secondary-container: #332E29;
+  --md-error: #9B362B;
+  --md-error-container: #F5D9D5;
+  --state-hover: rgba(47,43,39,.06);
+  --state-press: rgba(47,43,39,.12);
+  --state-primary-line: rgba(140,74,63,.38);
+  --state-error-tint: rgba(155,54,43,.10);
+  --state-error-line: rgba(155,54,43,.32);
+  --bar-track: #D6CFC3;
+  --scroll-thumb: #C6BEB0;
+  --warn-bg: #8C4A3F;
+  --warn-bg-deep: #68332B;
+  --warn-on: #FDFBF8;
+  --warn-stripe: rgba(47,43,39,.22);
+  --warn-shadow: rgba(47,43,39,.28);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body {
+  background: var(--md-surface); color: var(--md-on-surface);
+  font-family: var(--sans); font-size: 13.5px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased; padding: 24px 18px 56px;
+}
+button { font: inherit; color: inherit; background: none; border: none; outline: none; cursor: pointer; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.page { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.page-head h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.page-head p { font-size: 12.5px; color: var(--md-on-surface-muted); margin-top: 5px; max-width: 64ch; line-height: 1.65; }
+.seg { display: inline-flex; gap: 4px; background: var(--md-surface-container); border: 1px solid var(--md-outline-variant); border-radius: var(--shape-full); padding: 3px; }
+.seg button { height: 27px; padding: 0 13px; border-radius: var(--shape-full); font-size: 12.5px; color: var(--md-on-surface-variant); }
+.seg button:hover { color: var(--md-on-surface); }
+.seg button[aria-pressed="true"] { background: var(--md-surface-container-highest); color: var(--md-on-surface); font-weight: 600; }
+
+.card { border: 1px solid var(--md-outline-variant); border-radius: var(--shape-md); overflow: hidden; background: var(--md-surface-container-low); }
+.card-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--md-outline-variant); flex-wrap: wrap; }
+.card-head b { font-size: 12.5px; font-weight: 650; }
+.card-head .tag { font: 600 10.5px var(--mono); color: var(--md-on-surface-muted); border: 1px solid var(--md-outline-variant); border-radius: var(--shape-full); padding: 1px 8px; }
+.card-head .why { margin-left: auto; font-size: 11.5px; color: var(--md-on-surface-muted); }
+
+/* ---------- 警示条 ---------- */
+.wb {
+  position: relative; display: flex; align-items: center; height: 74px; overflow: hidden;
+  background: var(--warn-bg); color: var(--warn-on);
+  border-bottom: 3px solid var(--warn-bg-deep);
+}
+.wb::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .38;
+  background: repeating-linear-gradient(45deg, var(--warn-stripe) 0 22px, transparent 22px 44px);
+}
+.wb-track { position: relative; z-index: 1; flex: 1; min-width: 0; overflow: hidden; }
+.wb-run { display: flex; width: max-content; animation: wb-slide var(--wb-dur, 16s) linear infinite; }
+.wb-copy {
+  flex: none; display: flex; align-items: center; gap: 24px; padding-right: 24px;
+  font: 700 34px/1 var(--mono); letter-spacing: .12em; white-space: nowrap;
+  text-shadow: 0 2px 0 var(--warn-shadow);
+}
+.wb-copy i { font-style: normal; opacity: .62; }
+.wb-copy svg { flex: none; }
+.wb-ico { position: relative; display: inline-flex; animation: wb-beat 2.6s ease-in-out infinite; }
+@keyframes wb-beat {
+  0%, 52%, 100% { transform: scale(1); }
+  64% { transform: scale(1.12); }
+  76% { transform: scale(1); }
+}
+@keyframes wb-slide { from { transform: translateX(0); } to { transform: translateX(calc(-100% / var(--wb-n, 2))); } }
+
+/* 旧实现：单段 inline-block + padding-left:100%（相对轨道宽度），
+   位移 -100% 是相对自身宽度（轨道宽 + 文字宽），文字走完到循环前有一大段空白 */
+.wb.old .wb-run { display: block; width: auto; animation: none; }
+.wb.old .wb-copy {
+  display: inline-block; padding-left: 100%; padding-right: 0;
+  animation: wb-slide-old 14s linear infinite; animation-delay: -12.6s;
+}
+@keyframes wb-slide-old { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+
+/* ---------- 接管窗 ---------- */
+.win { border: 2px solid var(--md-primary); border-radius: 4px; overflow: hidden; background: var(--md-surface); }
+.tk-main { padding: 22px 26px 16px; }
+.tk-clock { font-family: var(--mono); font-size: 40px; font-weight: 650; letter-spacing: -.03em; line-height: 1; }
+.tk-clock span { font-size: 16px; font-weight: 500; color: var(--md-on-surface-variant); margin-left: 10px; letter-spacing: 0; }
+.tk-title { font-size: 23px; font-weight: 650; line-height: 1.3; margin-top: 13px; letter-spacing: -.015em; }
+.tk-note { font-size: 13px; color: var(--md-on-surface-variant); line-height: 1.65; margin-top: 8px; }
+.tk-step-card {
+  margin-top: 15px; padding: 12px 15px; border-radius: var(--shape-md);
+  background: var(--md-primary-container); color: var(--md-on-primary-container);
+  border: 1px solid var(--state-primary-line);
+}
+.tk-step-meta { font-size: 11.5px; font-weight: 600; opacity: .88; display: flex; justify-content: space-between; }
+.tk-step-text { font-size: 15px; font-weight: 650; margin-top: 5px; line-height: 1.4; }
+.tk-where { margin-top: 10px; font-size: 11.5px; color: var(--md-on-surface-muted); }
+.tk-prog { margin-top: 16px; }
+.tk-prog .meta { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--md-on-surface-muted); margin-bottom: 6px; }
+.bar { height: 4px; border-radius: var(--shape-full); background: var(--bar-track); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 9%; background: var(--md-primary); }
+.tk-foot { padding: 14px 26px 18px; background: var(--md-surface-container-low); border-top: 1px solid var(--md-outline-variant); }
+.tk-acts { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 38px; padding: 0 19px; border-radius: var(--shape-full);
+  font-size: 13.5px; font-weight: 500; color: var(--md-on-surface-variant);
+  border: 1px solid transparent; white-space: nowrap;
+}
+.btn.solid { background: var(--md-primary); color: var(--md-on-primary); font-weight: 600; }
+.btn.tonal { background: var(--md-secondary-container); color: var(--md-on-secondary-container); font-weight: 600; }
+.btn.danger { color: var(--md-error); background: var(--state-error-tint); border-color: var(--state-error-line); }
+.btn.ghost { border-color: var(--md-outline); color: var(--md-on-surface); }
+.btn.sm { height: 29px; padding: 0 12px; font-size: 12px; }
+.tk-kbd { font-family: var(--mono); font-size: 10.5px; padding: 2px 6px; border-radius: var(--shape-xs); background: var(--state-press); opacity: .85; }
+.tk-archive { margin-left: auto; }
+.tk-snooze { display: flex; align-items: center; gap: 7px; margin-top: 12px; flex-wrap: wrap; }
+.tk-snooze .lb { font-size: 11.5px; font-weight: 600; color: var(--md-on-surface-muted); margin-right: 4px; }
+
+.foot-note { font-size: 12px; color: var(--md-on-surface-muted); line-height: 1.75; }
+.foot-note b { color: var(--md-on-surface-variant); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .wb-run { width: auto; }
+  .wb-copy:not(:first-child) { display: none; }
+  .wb-copy { padding-left: 20px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="page-head">
+    <div>
+      <h1>强提醒标题条 · A2 无空档滚动</h1>
+      <p>左侧 WARNING 字样已去掉，图标跟着文字一起滚。滚动的副本按窗口宽度自动补足，轨道只移动一个副本的宽度就回到原位——画面在换行瞬间完全一致，所以看不到空白。</p>
+    </div>
+    <div class="seg" id="theme-seg">
+      <button type="button" data-theme="dark" aria-pressed="true">暗色</button>
+      <button type="button" data-theme="morandi" aria-pressed="false">莫兰迪</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><span class="tag">BEFORE</span><b>旧做法：单段文字 + 100% 前导空白</b><span class="why">每 14 秒有一次整条空掉的等待</span></div>
+    <div class="wb old"><div class="wb-track"><div class="wb-run"><span class="wb-copy">WARNING <i>///</i> 强提醒到点，必须处理 <i>///</i></span></div></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><span class="tag">AFTER</span><b>现在：副本按宽度补足，位移只走一个副本</b><span class="why">任何时刻屏幕上都有内容，无空档</span></div>
+    <div class="wb" id="after"><div class="wb-track"><div class="wb-run"></div></div></div>
+  </div>
+
+  <div class="card">
+    <div class="win">
+      <div class="wb" id="win-warn"><div class="wb-track"><div class="wb-run"></div></div></div>
+      <div class="tk-main">
+        <div class="tk-clock">14:55<span>今天 · 已逾期 刚过</span></div>
+        <div class="tk-title">强提醒测试：核对今日核心交付物</div>
+        <div class="tk-note">这是本地模拟测试，不会修改服务端任何记录。</div>
+        <div class="tk-step-card">
+          <div class="tk-step-meta"><span>未完成步骤</span><span>进度 1 / 2</span></div>
+          <div class="tk-step-text">先完成当前最关键的第一步</div>
+        </div>
+        <div class="tk-where">所有在线设备同步可见 · 任意设备处理后自动收起</div>
+        <div class="tk-prog">
+          <div class="meta"><span>这是测试，不会改你的数据</span><span class="mono">已等待 13 秒</span></div>
+          <div class="bar"><i></i></div>
+        </div>
+      </div>
+      <div class="tk-foot">
+        <div class="tk-acts">
+          <button type="button" class="btn solid">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17 19 7.5"/></svg>
+            <span>完成</span><span class="tk-kbd">Enter</span>
+          </button>
+          <button type="button" class="btn tonal">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M16 15l3 3-3 3"/></svg>
+            <span>拆小步骤</span>
+          </button>
+          <button type="button" class="btn danger tk-archive">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4.5" rx="1.2"/><path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5"/><path d="M10 13h4"/></svg>
+            <span>归档</span>
+          </button>
+        </div>
+        <div class="tk-snooze">
+          <span class="lb">推迟到</span>
+          <button type="button" class="btn sm ghost">30 分钟后</button>
+          <button type="button" class="btn sm ghost">1 小时后</button>
+          <button type="button" class="btn sm ghost">2 小时后</button>
+          <button type="button" class="btn sm ghost">明天 9:00</button>
+          <button type="button" class="btn sm ghost">下周</button>
+          <button type="button" class="btn sm ghost">自定义…</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="foot-note">
+    <b>速度</b>：约 150 px/s，一个副本 6 秒左右走完；文字可读，且不会因为补足副本而变快。<br>
+    <b>副本数</b>：窗口越宽补得越多（940 宽 2 份、1360 宽 3 份），保证轨道始终铺满可见区。<br>
+    <b>减少动态效果</b>：系统开启后动画停止，只留一份静止文字，图标也不再放大。
+  </p>
+</div>
+
+<script>
+const SVG = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 19.5h19L12 3Z"/><path d="M12 9v4.5M12 16.5h.01"/></svg>';
+const COPY = '<span class="wb-ico">' + SVG + '</span><span>WARNING</span><i>///</i><span>强提醒到点，必须处理</span><i>///</i>';
+const SPEED = 150;
+
+function fill(box) {
+  const run = box.querySelector('.wb-run');
+  if (!run.firstElementChild) {
+    const c = document.createElement('span');
+    c.className = 'wb-copy';
+    c.innerHTML = COPY;
+    run.appendChild(c);
+  }
+  const copy = run.firstElementChild;
+  const unit = copy.getBoundingClientRect().width;
+  if (!unit) return;
+  const trackW = box.querySelector('.wb-track').getBoundingClientRect().width;
+  const need = Math.max(2, Math.ceil(trackW / unit) + 1);
+  while (run.children.length < need) run.appendChild(copy.cloneNode(true));
+  while (run.children.length > need) run.lastElementChild.remove();
+  run.style.setProperty('--wb-n', String(need));
+  run.style.setProperty('--wb-dur', (unit / SPEED) + 's');
+}
+
+for (const box of document.querySelectorAll('.wb:not(.old)')) fill(box);
+window.addEventListener('resize', () => {
+  for (const box of document.querySelectorAll('.wb:not(.old)')) fill(box);
+});
+
+document.getElementById('theme-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  for (const x of e.currentTarget.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+  document.documentElement.dataset.theme = b.dataset.theme;
+});
+</script>
+</body>
+</html>

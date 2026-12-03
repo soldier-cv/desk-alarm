@@ -16,7 +16,7 @@ import {
   getPursuit, listActiveUserIds, listPursuits, setDueAt, setImportance, setStatus,
 } from './repo/pursuits.js';
 import { claimWeeklyPlan, getSettings } from './repo/settings.js';
-import { insertSteps, replaceSteps } from './repo/steps.js';
+import { completeAllSteps, insertSteps, replaceSteps } from './repo/steps.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -254,6 +254,10 @@ export async function followUp(
     // UI 拆小编辑器提交全量步骤（带增删改），MCP/Agent 仍按追加语义处理
     if (req.stepEdits) await replaceSteps(q, pursuitId, userId, req.stepEdits);
     else if (extraSteps.length > 0) await insertSteps(q, pursuitId, userId, extraSteps);
+    // 完成/归档时步骤一并收尾，否则会留下永远做不完的残步骤
+    if (status === 'done' || status === 'archived') {
+      await completeAllSteps(q, pursuitId, userId);
+    }
   });
 
   return (await getPursuit(pursuitId, userId))!;

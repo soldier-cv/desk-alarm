@@ -115,6 +115,17 @@ export async function insertSteps(
   }
 }
 
+/** 推进项完成/归档时把未勾选的步骤一起收尾：留着一堆未完成步骤没有意义 */
+export async function completeAllSteps(
+  q: Tx, pursuitId: string, userId: string,
+): Promise<void> {
+  await q.run(
+    `UPDATE steps SET state = 'done', done_at = COALESCE(done_at, now())
+      WHERE pursuit_id = $1 AND user_id = $2 AND state <> 'done'`,
+    [pursuitId, userId],
+  );
+}
+
 /** 拆小编辑器全量替换步骤：保留带 id 的原状态，删除未提交的旧步骤。版本由外层 followUp 统一递增 */
 export async function replaceSteps(
   q: Tx, pursuitId: string, userId: string, edits: StepEdit[],
