@@ -531,6 +531,10 @@ jobs:
     # 否则 Gitee 上有安装包却没有清单，客户端照样问不出版本；APK 也要等传完再搬
     needs: [plan, windows, android, latest-json]
     runs-on: ubuntu-latest
+    # 跨境上传只有 10~16 KB/s，26 MB 的 APK 正常 30~45 分钟，
+    # 加上三次重试最坏要两小时以上。GitHub 默认 6 小时够用，但别依赖默认值：
+    # 明确写出来，免得以后有人调小 timeout 时莫名其妙被砍。
+    timeout-minutes: 300
     env:
       GITEE_OWNER: huaxudong
       GITEE_REPO: desk-alarm
@@ -676,58 +680,111 @@ jobs:
 
           # 4. 逐个上传。Gitee 这边同名附件会 400，先删旧的再传。
           #    先小后大（清单/签名在前、安装包在后），单个文件失败不打断其余文件，
-          #    全部跑完再统一报错 —— 一次发版只补传一个文件，不该重来一遍。
-          ok=0
-          failed=""
-          while IFS=$'\t' read -r _size f; do
-            [ -f "$f" ] || continue
-            n="$(basename "$f")"
-            # 源码 zip/tar.gz 是 GitHub 自动生成的，Gitee 这边也用不上，别占配额
-            case "$n" in
-              *.tar.gz|*.tgz|*.zip) echo "跳过源码归档 $n"; continue ;;
-            esac
+          #    全部跑完再统一处理 —— 一次发版只补传一个文件，不该重来一遍。
+          #
+          #    超时必须给足。这条链路是 Azure runner → Gitee 的跨境上传，
+          #    实测只有 10~16 KB/s：26 MB 的 APK 正常就要 30~45 分钟
+          #    （v2.2.3 28 分钟、v2.4.0 34 分钟、v2.3.0 45 分钟）。
+          #    v2.4.1 给它加了个 900 秒总超时，比正常耗时还短，之后每次都在
+          #    第 900 秒被掐断，日志写成 "0 bytes received"，看着像网络故障，
+          #    其实是自己设的限太紧。所以上限放到 2 小时：慢但还在走的传输
+          #    必须让它走完，正常耗时 45 分钟，留足余量。
+          #
+          #    判断"真卡死"不能靠总超时，要用 --speed-limit/--speed-time：
+          #    低于 1 KB/s 持续 5 分钟才放弃（正常是 10~16 KB/s）。
+          #    两个机制正交 —— 传输慢就慢慢等，彻底停住 5 分钟就重来。
+          #    -H "Expect:" 关掉 100-continue：Gitee 前面的代理不总会回 100，
+          #    curl 会白等；--http1.1 避开 HTTP/2 流控下的上传停顿。
+          GH_REL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
 
+          upload_one() {
+            local f="$1" n="$2" attempt resp old
             for old in $(curl -sS $CT --max-time 60 "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
                            | jq -r --arg n "$n" 'if type == "array" then .[] | select(.name == $n) | .id else empty end' || true); do
               curl -sS $CT --max-time 60 -o /dev/null -X DELETE \
                 "${API}/releases/${ID}/attach_files/${old}?access_token=${GITEE_TOKEN}" || true
             done
 
-            uploaded=0
             for attempt in 1 2 3; do
-              echo "上传 $n（第 $attempt 次）"
-              resp="$(curl -sS $CT --max-time 900 -X POST "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
+              echo "上传 $n（第 $attempt 次，$(du -h "$f" | cut -f1)）"
+              resp="$(curl -sS $CT --http1.1 -H "Expect:" \
+                       --max-time 7200 --speed-limit 1024 --speed-time 300 \
+                       -X POST "${API}/releases/${ID}/attach_files?access_token=${GITEE_TOKEN}" \
                        -F "access_token=${GITEE_TOKEN}" \
                        -F "file=@${f};filename=${n};type=application/octet-stream" || true)"
               if printf '%s' "$resp" | jq -e '.id or .browser_download_url' >/dev/null 2>&1; then
-                uploaded=1
-                ok=$((ok+1))
-                break
+                return 0
               fi
-              echo "::warning::$n 上传失败：$resp"
-              sleep 5
+              echo "::warning::$n 第 $attempt 次上传失败：${resp:-无响应}"
+              sleep $((attempt * 15))
             done
+            return 1
+          }
 
-            if [ "$uploaded" != "1" ]; then
+          ok=0
+          failed=""
+          while IFS=$'\t' read -r _size f; do
+            [ -f "$f" ] || continue
+            n="$(basename "$f")"
+            # 清单最后传（见下），这里先跳过
+            [ "$n" = "latest.json" ] && continue
+            # 源码 zip/tar.gz 是 GitHub 自动生成的，Gitee 这边也用不上，别占配额
+            case "$n" in
+              *.tar.gz|*.tgz|*.zip) echo "跳过源码归档 $n"; continue ;;
+            esac
+
+            if upload_one "$f" "$n"; then
+              ok=$((ok + 1))
+            else
               echo "::error::$n 三次上传均失败"
               failed="$failed $n"
             fi
           done < <(find assets -maxdepth 1 -type f -printf '%s\t%p\n' | sort -n)
 
+          # 5. 有文件没上去，就把清单里对应的地址改回 GitHub。
+          #    镜像缺包却留着 Gitee 地址，客户端会判定「有新版」然后下载 404 ——
+          #    比让它走慢一点的 GitHub 更难排查，所以宁可在清单上先退一步。
           if [ -n "$failed" ]; then
-            echo "::error::Gitee Release ${TAG} 缺少附件:${failed}。其余文件已上传；请重跑本 job 补传，或手动到 Gitee 后台补。"
-            exit 1
+            if jq --arg gh "$GH_REL" --arg fail "$failed" '
+              reduce ($fail | split(" ") | map(select(length > 0)))[] as $n (.;
+                .platforms |= with_entries(
+                  if ((.value.url // "") | split("/") | last) == $n
+                  then .value.url = ($gh + "/" + $n)
+                  else . end))' assets/latest.json > assets/latest.json.tmp 2>/dev/null; then
+              mv assets/latest.json.tmp assets/latest.json
+              echo "::warning::这些附件没上 Gitee：$failed。清单已改回 GitHub 地址，客户端仍可更新。"
+            else
+              rm -f assets/latest.json.tmp
+              echo "::error::回退清单地址失败，Gitee 清单可能指向缺失的附件"
+            fi
           fi
+
+          # 6. 清单最后传。Gitee 上的 latest.json 一出现就代表「这版可以更新了」，
+          #    而 APK 要传 30~45 分钟：先传清单会让这段时间里检查更新的客户端
+          #    拿到一个指向还没上传完的附件的地址。
+          if [ -f assets/latest.json ]; then
+            if upload_one assets/latest.json latest.json; then
+              ok=$((ok + 1))
+            else
+              failed="$failed latest.json"
+            fi
+          fi
+
           if [ "$ok" -eq 0 ]; then
             echo "::error::assets 目录为空，没有任何附件上传"
             exit 1
           fi
+          if [ -n "$failed" ]; then
+            echo "::error::Gitee Release ${TAG} 缺少附件:${failed}。其余文件已上传；重跑本 job 会补传缺的那几个。"
+            exit 1
+          fi
           echo "Gitee Release ${TAG} 同步完成（${ok} 个附件）"
 
-      # latest.json 里的 URL 指向 Gitee（Gitee 那份已在上面改写），而
-      # "清单传上去了"不代表"包也传上去了"。两者不同步时客户端已经判定有新版、
-      # 点下去却 404 —— 比没有更新更难排查。Android APK 不在 latest.json 的
-      # windows 条目里，单独校验。
+      # 校验清单里的每个下载地址都能真的下到。
+      #
+      # 按地址自己的主机去验，而不是一律拼 Gitee 前缀：APK 上传失败时清单会被
+      # 改回 GitHub 地址，那时 Gitee 上确实没有这个文件 —— 但客户端会去 GitHub 下，
+      # 拿 Gitee 前缀去 HEAD 只会把一个正确的回退报成故障。
       - name: 校验镜像上的下载地址
         if: ${{ steps.token.outputs.ok == 'true' }}
         run: |
@@ -735,22 +792,34 @@ jobs:
           # set -u 不含 -e：缺清单时 jq 报错但循环会空跑通过，这里必须先挡住
           [ -s assets/latest.json ] || { echo "::error::assets/latest.json 缺失或为空，无法校验镜像"; exit 1; }
           jq -e . assets/latest.json >/dev/null 2>&1 || { echo "::error::assets/latest.json 不是合法 JSON"; exit 1; }
-          base="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download/${TAG}"
-          names="$(jq -r '.platforms[].url' assets/latest.json | sed "s|.*/||")"
-          for f in assets/*.apk; do
-            [ -f "$f" ] && names="$names $(basename "$f")"
-          done
-          [ -n "$names" ] || { echo "::error::清单里没有任何平台下载地址，无法校验镜像"; exit 1; }
+          gitee_base="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download/${TAG}"
+          urls="$(jq -r '.platforms[].url // empty' assets/latest.json)"
+          [ -n "$urls" ] || { echo "::error::清单里没有任何平台下载地址，无法校验镜像"; exit 1; }
           bad=""
-          for name in $names; do
+          while IFS= read -r url; do
+            [ -n "$url" ] || continue
+            name="${url##*/}"
             # curl 即使拿到 200 也可能在收尾时非零退出，不能再拼一个 000 上去误判失败
-            code="$(curl -sS -o /dev/null -w '%{http_code}' -L --connect-timeout 30 --max-time 60 "${base}/${name}" || true)"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' -L --connect-timeout 30 --max-time 120 "$url" || true)"
             case "$code" in
-              200*) echo "OK ${name}" ;;
-              *) echo "::error::镜像上 ${name} 不可下载（HTTP ${code:-000}）"; bad="1" ;;
+              200*) echo "OK ${name}  (${url%%/releases/*})" ;;
+              *) echo "::error::清单里的 ${name} 不可下载（HTTP ${code:-000}）：$url"; bad="1" ;;
+            esac
+          done <<< "$urls"
+
+          # 另外单独看一眼：Gitee 上到底有没有这些附件。
+          # 缺了只是镜像不完整（清单已回退到 GitHub），客户端仍能更新，所以是 warning。
+          for f in assets/*.apk assets/*.exe assets/*.sig assets/latest.json; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' -L --connect-timeout 30 --max-time 120 "${gitee_base}/${name}" || true)"
+            case "$code" in
+              200*) echo "镜像 OK ${name}" ;;
+              *) echo "::warning::Gitee 上缺少 ${name}（HTTP ${code:-000}），清单已指向 GitHub，客户端仍可更新" ;;
             esac
           done
+
           if [ -n "$bad" ]; then
-            echo "::error::镜像附件不完整，客户端会下载失败。请重跑本 job 或手动补传。"
+            echo "::error::清单里的下载地址不可用，客户端会下载失败。请重跑本 job。"
             exit 1
           fi
