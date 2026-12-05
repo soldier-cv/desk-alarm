@@ -72,6 +72,8 @@ cd app && node scripts/contrast.mjs
 
 `smoke` 会建临时库跑完删掉。`e2e` 打真实部署，跑完自动清理。
 
+**提交说明**：`<type>(scope): 中文描述`，clone 后 `git config core.hooksPath .githooks` 启用 commit-msg 钩子，`python3 scripts/check-commit-msg.py --range origin/main..HEAD` 自查（规则源：skills dev-commons + app-desktop）。
+
 **文档同批**：只要改了 `server/src/**`、`app/src/**` 或 `shared/types.ts` 里的规则/行为，同一批提交必须更新对应的 `README.md`、`docs/`、`CHANGELOG.md` 与设置页文案；设计定稿先写文档再写代码。提交前自查 `git diff --stat`：有逻辑改动却没有 `.md` 改动，就是漏了。
 
 ## 跨平台：不要引入 Windows 专属代码
