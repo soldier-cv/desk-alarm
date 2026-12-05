@@ -4,6 +4,12 @@ function str(key: string, fallback: string): string {
   const v = process.env[key];
   return v === undefined || v === '' ? fallback : v;
 }
+/** 必填项：没填就拒绝启动，不给弱口令兜底 */
+function required(key: string, hint: string): string {
+  const v = process.env[key]?.trim();
+  if (!v) throw new Error(`[env] 缺少 ${key}：${hint}`);
+  return v;
+}
 function int(key: string, fallback: number): number {
   const v = Number(process.env[key]);
   return Number.isFinite(v) ? v : fallback;
@@ -23,7 +29,7 @@ export const env = {
    */
   PGSCHEMA: str('PGSCHEMA', 'desk_alarm'),
   PGUSER: str('PGUSER', 'desk_alarm'),
-  PGPASSWORD: str('PGPASSWORD', ''),
+  PGPASSWORD: required('PGPASSWORD', '在 .env 里填数据库口令，生成：openssl rand -base64 24'),
   PG_POOL_MAX: int('PG_POOL_MAX', 10),
 
   /**

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ## [Unreleased]
 
 ### Changed
+- `PGPASSWORD` 改为必填：服务端没填直接拒绝启动；compose 去掉 `deskalarm` 弱口令兜底（`${PGPASSWORD:?}`）；`.env.example` 留空并给生成命令 `openssl rand -base64 24`。
+
+### Changed
 - 按技能包 dev-commons `config-placement.md` 复核 env：删除未使用的 `DB_PATH`（SQLite 已弃用，代码不再读取）；`.env.example` 补齐 `REGISTRY_HOST` / `IMAGE_TAG` / `CORS_ORIGINS` 等可选项，并注明本机 MCP 变量、调度参数只供冒烟测试覆盖、`PGPASSWORD` 生产必须显式填写。
 
 ### Fixed

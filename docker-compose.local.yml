@@ -6,7 +6,7 @@ services:
     container_name: deskalarm-db
     environment:
       POSTGRES_USER: "${PGUSER:-desk_alarm}"
-      POSTGRES_PASSWORD: "${PGPASSWORD:-deskalarm}"
+      POSTGRES_PASSWORD: "${PGPASSWORD:?未设置 PGPASSWORD，生成：openssl rand -base64 24}"
       POSTGRES_DB: "${PGDATABASE:-desk_alarm_local}"
     ports:
       - "15432:5432"

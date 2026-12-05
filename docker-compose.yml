@@ -21,7 +21,7 @@ services:
       PGDATABASE: "${PGDATABASE}"
       PGSCHEMA: "${PGSCHEMA:-desk_alarm}"
       PGUSER: "${PGUSER}"
-      PGPASSWORD: "${PGPASSWORD:-deskalarm}"
+      PGPASSWORD: "${PGPASSWORD:?未设置 PGPASSWORD，生成：openssl rand -base64 24}"
       PG_POOL_MAX: "10"
 
       # 调度参数固定，不随部署变化
