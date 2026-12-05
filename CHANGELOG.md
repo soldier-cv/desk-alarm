@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Changed
+- 按技能包 dev-commons `config-placement.md` 复核 env：删除未使用的 `DB_PATH`（SQLite 已弃用，代码不再读取）；`.env.example` 补齐 `REGISTRY_HOST` / `IMAGE_TAG` / `CORS_ORIGINS` 等可选项，并注明本机 MCP 变量、调度参数只供冒烟测试覆盖、`PGPASSWORD` 生产必须显式填写。
+
 ### Fixed
 - Agent 令牌改用 `crypto.randomBytes(32)` 生成（原来是时间戳 + `Math.random` 取哈希，可被推测）；格式仍是 `dka_` 前缀，已发令牌不受影响。
 - 登录失败计数表加 10000 条上限：满了先清过期项，仍满再淘汰最早一条，防止换用户名刷登录把服务端内存撑大。

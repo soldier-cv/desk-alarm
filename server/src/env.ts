@@ -13,9 +13,6 @@ export const env = {
   PORT: int('PORT', 8787),
   HOST: str('HOST', '0.0.0.0'),
 
-  /** SQLite 文件路径。已弃用，保留只为迁移期读旧库 */
-  DB_PATH: str('DB_PATH', './data/deskalarm.db'),
-
   /* ---------------- PostgreSQL ---------------- */
   PGHOST: str('PGHOST', '127.0.0.1'),
   PGPORT: int('PGPORT', 5432),
@@ -38,6 +35,10 @@ export const env = {
   /** 会话绝对上限，默认 90 天。到点强制重新输一次密码，避免长期持有同一把钥匙 */
   SESSION_MAX_MS: int('SESSION_MAX_MS', 90 * 24 * 60 * 60 * 1000),
 
+  /*
+   * 以下调度参数是代码耦合的固定值（docker-compose.yml 里写死同样的数），
+   * 保留 env 读取只为 scripts/smoke.mjs 把节奏调快；生产不要改。
+   */
   /** 调度器扫描间隔 */
   TICK_MS: int('TICK_MS', 1000),
 
