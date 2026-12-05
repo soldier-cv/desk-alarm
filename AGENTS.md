@@ -1,5 +1,7 @@
 # AGENTS.md
 
+技能入口：先读 `skill-ops`，再读 `dev-commons`，再读 `app-desktop`（技能包 github.com/soldier-cv/skills）。
+
 给 AI agent 和在这个仓库里改代码的人看。规矩放这里，改代码前先读。
 
 ## 注释：写「为什么」，不写「是什么」
@@ -33,7 +35,7 @@ function dayLabel(ts: number) { ... }
 
 | 内容 | 去处 |
 |---|---|
-| 设计决策与理由 | `README.md` 对应章节、`docs/design.md` |
+| 设计决策与理由 | `README.md` 对应章节、`docs/design-v0.3.0.md` |
 | 产品需求与规则 | `docs/requirements.md` |
 | 运维与部署 | `README.md`、`.env.example` 注释 |
 | 踩过的坑 | 代码里一行注释，或 `docs/` |
