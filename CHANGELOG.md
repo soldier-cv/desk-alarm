@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ## [Unreleased]
 
 ### Fixed
+- Agent 令牌改用 `crypto.randomBytes(32)` 生成（原来是时间戳 + `Math.random` 取哈希，可被推测）；格式仍是 `dka_` 前缀，已发令牌不受影响。
+- 登录失败计数表加 10000 条上限：满了先清过期项，仍满再淘汰最早一条，防止换用户名刷登录把服务端内存撑大。
 - Gitee 镜像的 Android APK 从 v2.4.1 起一直传不上去（Gitee Release 只有 exe，`latest.json` 的 android 地址 404）。根因不是网络故障：这条跨境上传实测只有 10~16 KB/s，26 MB 的 APK 正常就要 30~45 分钟（v2.2.3 28 分钟、v2.4.0 34 分钟、v2.3.0 45 分钟），而 v2.4.1 加的 `--max-time 900` 比正常耗时还短，于是每次都在第 900 秒被自己掐断，日志写成 `0 bytes received`。现在总超时放到 2 小时，另用 `--speed-limit 1024 --speed-time 300` 识别真正卡死的传输（低于 1 KB/s 持续 5 分钟才放弃），慢但还在走的让它走完。job 的 `timeout-minutes` 明确写 300。
 - 镜像校验不再一律拼 Gitee 前缀：APK 上传失败时清单会回退到 GitHub 地址，原逻辑拿 Gitee 前缀去 HEAD 必然 404，把一个正确的回退报成故障。现在按清单里地址自己的主机校验，Gitee 缺附件降为 warning。
 - Gitee 上的 `latest.json` 改为最后上传：清单出现即代表这版可更新，而 APK 要传 30~45 分钟，先传清单会让这段时间里检查更新的客户端拿到指向未完成附件的地址。

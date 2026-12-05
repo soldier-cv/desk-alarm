@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { one, rows, run } from '../db.js';
 
 export type AgentScope = 'read' | 'write';
@@ -61,9 +61,8 @@ export async function createToken(input: {
   scope: AgentScope;
   days: number;
 }): Promise<{ token: AgentToken; plain: string }> {
-  const plain = `dka_${createHash('sha256')
-    .update(`${Date.now()}-${Math.random()}-${input.userId}`)
-    .digest('base64url')}`;
+  // 令牌就是凭据，熵必须来自 CSPRNG；Math.random + 时间戳可被推测
+  const plain = `dka_${randomBytes(32).toString('base64url')}`;
   const r = await one<{ id: string }>(
     `INSERT INTO agent_tokens
        (user_id, machine_id, name, token_hash, prefix, scope, expires_at)

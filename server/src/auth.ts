@@ -48,7 +48,15 @@ function tooMany(key: string): boolean {
   return e.count >= MAX_FAILS;
 }
 
+// 按用户名 + IP 记数，换着用户名刷会让表无限长；超过上限先清掉已过期的
+const MAX_TRACKED = 10_000;
+
 function noteFail(key: string) {
+  if (fails.size >= MAX_TRACKED) {
+    const t = now();
+    for (const [k, v] of fails) if (v.until < t) fails.delete(k);
+    if (fails.size >= MAX_TRACKED) fails.delete(fails.keys().next().value!);
+  }
   const e = fails.get(key);
   if (!e || e.until < now()) fails.set(key, { count: 1, until: now() + WINDOW_MS });
   else e.count += 1;
