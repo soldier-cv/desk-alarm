@@ -1,6 +1,7 @@
 # AGENTS.md
 
 技能入口：先读 `skill-ops`，再读 `dev-commons`，再读 `app-desktop`（技能包 github.com/soldier-cv/skills）。
+开工先拉取：每次接受新的开发任务，开工先 `git fetch && git pull --ff-only origin main`（本仓默认分支 main），确认本地不落后远端，并看有没有别人未提交的改动。
 
 给 AI agent 和在这个仓库里改代码的人看。规矩放这里，改代码前先读。
 
