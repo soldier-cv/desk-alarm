@@ -4,6 +4,7 @@
  */
 import type { StepEdit } from '../../shared/types';
 import { ICO } from './icons';
+import { applyPeriod } from './time-period';
 import './widgets.css';
 
 interface DropItem { value: string; label: string }
@@ -81,12 +82,10 @@ function parseClock(s: string): { hh: number; mm: number } | null {
   if (m) return valid(Number(m[1]), Number(m[2]));
   m = t.match(/^(\d{1,2})点(?:(\d{1,2})分?|半)?$/);
   if (m) return valid(Number(m[1]), /半/.test(t) ? 30 : Number(m[2] ?? 0));
-  m = t.match(/^(上午|早上|中午|下午|晚上|夜里)\s*(\d{1,2})点?(?:(\d{1,2})分?|半)?$/);
+  m = t.match(/^(上午|早上|中午|下午|晚上|夜里|凌晨|傍晚|黄昏|清晨|早晨)\s*(\d{1,2})点?(?:(\d{1,2})分?|半)?$/);
   if (m) {
-    let h = Number(m[2]);
-    if (['下午', '晚上', '夜里'].includes(m[1]) && h < 12) h += 12;
-    if (m[1] === '中午' && h < 12) h = 12;
-    if (['上午', '早上'].includes(m[1]) && h === 12) h = 0;
+    // 统一走 applyPeriod，与 api.ts 主解析器同规则（夜里三点=03:00、中午3点=15:00 等）
+    const h = applyPeriod(m[1], Number(m[2]));
     return valid(h, /半/.test(t) ? 30 : Number(m[3] ?? 0));
   }
   return null;

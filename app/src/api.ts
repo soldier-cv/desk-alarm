@@ -10,6 +10,7 @@ import type {
   Step, StepEdit, StepState, UpdatePursuitRequest, UpdateStepRequest, User,
 } from '../../shared/types';
 import { startAtOf } from '../../shared/types';
+import { applyPeriod } from './time-period';
 
 export type {
   AddStepRequest, AgentScope, AgentToken, ClientMessage, Commitment, CreatePursuitRequest,
@@ -629,7 +630,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
   };
   const dated = pickDate(explicit, true) ?? pickDate(shortDate, false);
   const rel = s.match(/(半|\d+|[零〇一二两三四五六七八九十]+)\s*(分钟|分|小时|时|钟头)\s*(之?后)?/);
-  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7])?\s*(上午|中午|下午|晚上|凌晨|夜里|傍晚|早上|早晨|清晨)?\s*(\d{1,2}|[零〇一二两三四五六七八九十]+)\s*[:：点]\s*(\d{1,2}|半|一刻|三刻|[零〇一二两三四五六七八九十]+)?\s*分?/);
+  const abs = s.match(/(?<![\d:])(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7])?\s*(上午|中午|下午|晚上|晚间|夜晚|凌晨|夜里|傍晚|黄昏|早上|早晨|清晨)?\s*(\d{1,2}|[零〇一二两三四五六七八九十]+)\s*[:：点]\s*(\d{1,2}|半|一刻|三刻|[零〇一二两三四五六七八九十]+)?\s*分?/);
   const clock = s.match(/^\s*(\d{1,2})[:：](\d{2})\s*$/);
 
   if (dated) {
@@ -666,11 +667,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
       : /^\d+$/.test(minuteRaw) ? Number(minuteRaw)
       : (cnNumber(minuteRaw) ?? 0);
     if (!Number.isFinite(hour)) hour = 0;
-    if (part === '下午' || part === '晚上' || part === '傍晚' || part === '中午') {
-      if (hour < 12) hour += 12;
-    } else if (part === '凌晨' || part === '夜里' || part === '上午') {
-      if (hour === 12) hour = 0;
-    }
+    hour = applyPeriod(part, hour);
     d.setHours(hour, minute, 0, 0);
     if (d.getTime() <= now) d.setDate(d.getDate() + 1);
     out.remindAt = d.getTime();
@@ -718,7 +715,7 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
     };
     const relativeDays = s.match(/(\d+|[零〇一二两三四五六七八九十]+)\s*(天|日|周|个?月)\s*(之?后)?/);
     const monthEdge = s.match(/(这个月|本月|下个月|下月)?\s*(月底|月初)/);
-    const partOnly = s.match(/(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7]|(?:这|本|下)?周末)?\s*(凌晨|早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜里)/);
+    const partOnly = s.match(/(今天|明天|后天|大后天|(?:本周|这周|下周|下个周)\s*[一二三四五六日天1-7]|(?:周|星期)[一二三四五六日天1-7]|(?:这|本|下)?周末)?\s*(凌晨|早上|早晨|清晨|上午|中午|正午|下午|午后|傍晚|黄昏|晚上|晚间|夜晚|夜里)/);
     const weekEnd = s.match(/(这|本|下)?\s*周末/);
     const weekOnly = s.match(/(本周|这周|下周|下个周)\s*([一二三四五六日天1-7])|(?:周|星期)([一二三四五六日天1-7])/);
     const dayOnly = s.match(/(今天|明天|后天|大后天)/);
@@ -735,8 +732,8 @@ export function parseInput(raw: string, now = serverNow()): Parsed {
       out.timeLabel = `${relativeDays[0].replace(/\s|之?后/g, '')} 09:00`;
     } else if (partOnly) {
       const defaults: Record<string, number> = {
-        凌晨: 5, 早上: 9, 早晨: 9, 清晨: 9, 上午: 9, 中午: 12,
-        下午: 15, 傍晚: 18, 晚上: 20, 夜里: 22,
+        凌晨: 5, 早上: 9, 早晨: 9, 清晨: 9, 上午: 9, 中午: 12, 正午: 12,
+        下午: 15, 午后: 15, 傍晚: 18, 黄昏: 18, 晚上: 20, 晚间: 20, 夜晚: 21, 夜里: 22,
       };
       const d = dayDate(partOnly[1] ?? '');
       const hour = defaults[partOnly[2]] ?? 9;

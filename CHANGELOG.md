@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 - 按技能包 dev-commons `config-placement.md` 复核 env：删除未使用的 `DB_PATH`（SQLite 已弃用，代码不再读取）；`.env.example` 补齐 `REGISTRY_HOST` / `IMAGE_TAG` / `CORS_ORIGINS` 等可选项，并注明本机 MCP 变量、调度参数只供冒烟测试覆盖、`PGPASSWORD` 生产必须显式填写。
 
 ### Fixed
+- 中文时段词换算统一到 `time-period.ts` 的 `applyPeriod()`，消除主解析器（`api.ts`）与时间选择器（`widgets.ts`）两处规则不一致：早上12点归零、夜里三点=03:00（原 widgets 版误作 15:00）、中午三点=15:00（原 widgets 版误作 12:00）。主正则与「只说时段」默认时刻表补齐 `晚间/夜晚/黄昏/午后/正午` 等说法。
 - Agent 令牌改用 `crypto.randomBytes(32)` 生成（原来是时间戳 + `Math.random` 取哈希，可被推测）；格式仍是 `dka_` 前缀，已发令牌不受影响。
 - 登录失败计数表加 10000 条上限：满了先清过期项，仍满再淘汰最早一条，防止换用户名刷登录把服务端内存撑大。
 - Gitee 镜像的 Android APK 从 v2.4.1 起一直传不上去（Gitee Release 只有 exe，`latest.json` 的 android 地址 404）。根因不是网络故障：这条跨境上传实测只有 10~16 KB/s，26 MB 的 APK 正常就要 30~45 分钟（v2.2.3 28 分钟、v2.4.0 34 分钟、v2.3.0 45 分钟），而 v2.4.1 加的 `--max-time 900` 比正常耗时还短，于是每次都在第 900 秒被自己掐断，日志写成 `0 bytes received`。现在总超时放到 2 小时，另用 `--speed-limit 1024 --speed-time 300` 识别真正卡死的传输（低于 1 KB/s 持续 5 分钟才放弃），慢但还在走的让它走完。job 的 `timeout-minutes` 明确写 300。

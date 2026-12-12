@@ -70,6 +70,18 @@ describe('中文时间点解析', () => {
     expect(clockOf(parseInput('晚上十点半休息', now).remindAt)).toMatchObject({ hour: 22, minute: 30 });
   });
 
+  it('时段词换算边界（早上/夜里/中午 12 点、夜里三点、已是 24 小时制）', () => {
+    expect(clockOf(parseInput('早上12点吃饭', now).remindAt)).toMatchObject({ hour: 0 });
+    expect(clockOf(parseInput('凌晨12点睡觉', now).remindAt)).toMatchObject({ hour: 0 });
+    expect(clockOf(parseInput('夜里12点睡觉', now).remindAt)).toMatchObject({ hour: 0 });
+    expect(clockOf(parseInput('夜里3点翻身', now).remindAt)).toMatchObject({ hour: 3 });
+    expect(clockOf(parseInput('中午12点吃饭', now).remindAt)).toMatchObject({ hour: 12 });
+    expect(clockOf(parseInput('下午12点吃饭', now).remindAt)).toMatchObject({ hour: 12 });
+    expect(clockOf(parseInput('晚上12点睡觉', now).remindAt)).toMatchObject({ hour: 0 });
+    expect(clockOf(parseInput('晚上23点见', now).remindAt)).toMatchObject({ hour: 23 });
+    expect(clockOf(parseInput('黄昏六点散步', now).remindAt)).toMatchObject({ hour: 18 });
+  });
+
   it('只说时段不说钟点按该时段默认值', () => {
     expect(clockOf(parseInput('下午再说', now).remindAt)).toMatchObject({ day: 27, hour: 15 });
     expect(clockOf(parseInput('明天晚上', now).remindAt)).toMatchObject({ day: 28, hour: 20 });
