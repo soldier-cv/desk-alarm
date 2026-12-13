@@ -111,6 +111,9 @@ jobs:
       - name: Requirements alignment check
         run: node scripts/align-check.mjs
 
+      - name: Android APK selection check
+        run: node scripts/select-android-apk-check.mjs
+
   windows:
     if: ${{ github.event_name != 'pull_request' }}
     needs: plan
@@ -230,9 +233,42 @@ jobs:
             echo "::error::远端没有 tag $TAG。请先推送该 tag：git push origin $TAG"
             exit 1
           fi
+          # Release 说明优先从 CHANGELOG.md 提取对应版本节，未归档时回退 [Unreleased]，避免 Release 缺少说明内容
+          extract_notes() {
+            node -e '
+              const fs = require("fs");
+              const want = process.argv[1].replace(/^[vV]/, "");
+              if (!fs.existsSync("CHANGELOG.md")) process.exit(0);
+              const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+              const pick = (re) => {
+                let on = false; const buf = [];
+                for (const l of lines) {
+                  if (/^##\s+/.test(l)) {
+                    if (on) break;
+                    on = re.test(l.trim());
+                    continue;
+                  }
+                  if (on) buf.push(l);
+                }
+                return buf.join("\n").trim();
+              };
+              const esc = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const res = pick(new RegExp(`^##\\s+\\[?v?${esc}\\]?(?:\\s|$)`, "i"))
+                || pick(/^##\s+\[?(?:Unreleased|未发布)\]?(?:\s|$)/i);
+              process.stdout.write(res);
+            ' "$1"
+          }
+          NOTES_FILE="$(mktemp)"
+          extract_notes "$TAG" > "$NOTES_FILE"
           # Release 不存在就建，已存在（补包重跑）就直接往上加文件，用 --clobber 覆盖同名附件
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if [ -s "$NOTES_FILE" ]; then
+              gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --verify-tag
+            else
+              gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+            fi
+          fi
+          rm -f "$NOTES_FILE"
 
           # 统一成小写连字符的附件名（desk-alarm_<版本>_<架构>），
           # 不用打包器默认的 DeskAlarm_0.2.1_x64-setup.exe
@@ -380,8 +416,8 @@ jobs:
         run: |
           set -euo pipefail
           APK_DIR=app/src-tauri/gen/android/app/build/outputs/apk
-          # 选包与 ABI 核对统一走脚本：缺 universal / 多候选 / 缺 ABI 直接失败，不退回首个 APK
-          SELECT_OUT="$(bash scripts/select-android-apk.sh --dir "$APK_DIR" --print-sha)"
+          # 选包与 ABI / Rust 核心库核对统一走脚本：缺 universal / 多候选 / 缺 ABI 或核心库直接失败，不退回首个 APK
+          SELECT_OUT="$(bash scripts/select-android-apk.sh --dir "$APK_DIR" --require-lib libdeskalarm_lib.so --print-sha)"
           APK="$(printf '%s\n' "$SELECT_OUT" | sed -n '1p')"
           APK_SHA="$(printf '%s\n' "$SELECT_OUT" | sed -n 's/^SHA256=//p')"
           [ -n "$APK" ] && [ -n "$APK_SHA" ] || { echo "::error::选包失败"; exit 1; }
@@ -416,12 +452,40 @@ jobs:
         run: |
           set -euo pipefail
           V="${TAG#v}"
+          NOTES_FILE="$(mktemp)"
+          node -e '
+            const fs = require("fs");
+            const want = process.argv[1].replace(/^[vV]/, "");
+            if (!fs.existsSync("CHANGELOG.md")) process.exit(0);
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const pick = (re) => {
+              let on = false; const buf = [];
+              for (const l of lines) {
+                if (/^##\s+/.test(l)) {
+                  if (on) break;
+                  on = re.test(l.trim());
+                  continue;
+                }
+                if (on) buf.push(l);
+              }
+              return buf.join("\n").trim();
+            };
+            const esc = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const res = pick(new RegExp(`^##\\s+\\[?v?${esc}\\]?(?:\\s|$)`, "i"))
+              || pick(/^##\s+\[?(?:Unreleased|未发布)\]?(?:\s|$)/i);
+            process.stdout.write(res);
+          ' "$TAG" > "$NOTES_FILE"
           # 和 Windows job 并行，谁先跑完谁建 Release；对方随后 view 到已存在就跳过，不会重复建
           for i in $(seq 1 12); do
             if gh release view "$TAG" >/dev/null 2>&1; then break; fi
-            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag >/dev/null 2>&1 || true
+            if [ -s "$NOTES_FILE" ]; then
+              gh release create "$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --verify-tag >/dev/null 2>&1 || true
+            else
+              gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag >/dev/null 2>&1 || true
+            fi
             sleep 5
           done
+          rm -f "$NOTES_FILE"
           gh release view "$TAG" >/dev/null 2>&1 || { echo "::error::Release $TAG 未创建（tag 是否已推到远端？）"; exit 1; }
           # 只上传验签步骤选出的同一份产物；缺 env 说明验签未跑或失败，禁止重新 find
           APK="${APK_PATH:-}"
@@ -489,6 +553,23 @@ jobs:
           fi
 
           NOTES="$(gh release view "$TAG" --json body -q .body | head -c 500)"
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ] && [ -f CHANGELOG.md ]; then
+            NOTES="$(node -e '
+              const fs = require("fs");
+              const want = process.argv[1].replace(/^[vV]/, "");
+              const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+              const pick = (re) => {
+                let on = false; const buf = [];
+                for (const l of lines) {
+                  if (/^##\s+/.test(l)) { if (on) break; on = re.test(l.trim()); continue; }
+                  if (on) buf.push(l);
+                }
+                return buf.join("\n").trim();
+              };
+              const esc = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              process.stdout.write((pick(new RegExp(`^##\\s+\\[?v?${esc}\\]?(?:\\s|$)`, "i")) || pick(/^##\s+\[?(?:Unreleased|未发布)\]?(?:\s|$)/i)).slice(0, 500));
+            ' "$V")"
+          fi
 
           # URL 指向 GitHub：这份清单就是"降级通道"。
           # 只把清单本身放在 GitHub、附件 URL 却写 Gitee，等于没有降级 ——

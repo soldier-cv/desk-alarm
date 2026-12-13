@@ -58,19 +58,21 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
         return
       }
       check(!LocalAlarms.enabled(activity))
+      // 先同步落盘凭据，再启动前台服务，避免服务冷启动 onStartCommand 读不到凭据导致 WS 空转
+      check(
+        activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
+          .edit()
+          .putString(DeskAlarmKeepAliveService.KEY_BASE, args.baseUrl)
+          .putString(DeskAlarmKeepAliveService.KEY_TOKEN, args.token)
+          .commit()
+      )
       val intent = Intent(activity, DeskAlarmKeepAliveService::class.java)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         activity.startForegroundService(intent)
       } else {
         activity.startService(intent)
       }
-      // 服务起来后再写入配置；服务 onCreate 会读，已连接会重连
       DeskAlarmKeepAliveService.INSTANCE?.applyConfig(args.baseUrl, args.token)
-        ?: activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
-          .edit()
-          .putString(DeskAlarmKeepAliveService.KEY_BASE, args.baseUrl)
-          .putString(DeskAlarmKeepAliveService.KEY_TOKEN, args.token)
-          .apply()
       invoke.resolve()
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "启动推送失败")

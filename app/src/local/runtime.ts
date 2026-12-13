@@ -35,24 +35,44 @@ export async function loadLocal(android: boolean, error: (s: string) => void) {
   dirtyPlan = android;
   return state.meta.settings;
 }
+let planRetryAfter = 0;
+let planFailCount = 0;
+let lastPlanErrorAt = 0;
+
+function resetPlanBackoff() {
+  planRetryAfter = 0;
+  planFailCount = 0;
+}
+
 async function updatePlan() {
   if (!mobile || !dirtyPlan) return;
+  const now = Date.now();
+  if (now < planRetryAfter) return;
   try {
     await invoke('plugin:push|schedule', {
-      plan: JSON.stringify(alarmPlan(state, Date.now())),
+      plan: JSON.stringify(alarmPlan(state, now)),
       silent: state.meta.settings.sound === 'none',
       quietStart: state.meta.settings.quietStartMin,
       quietEnd: state.meta.settings.quietEndMin,
     });
     dirtyPlan = false;
+    resetPlanBackoff();
   } catch {
-    report('系统闹钟设置失败，将重试。请检查通知与闹钟权限');
+    planFailCount += 1;
+    const delays = [5000, 30000, 300000];
+    const wait = delays[Math.min(planFailCount - 1, delays.length - 1)];
+    planRetryAfter = now + wait;
+    if (now - lastPlanErrorAt >= 30000) {
+      lastPlanErrorAt = now;
+      report('系统闹钟设置失败，将稍后重试。请检查通知与闹钟权限');
+    }
   }
 }
 async function commit(next: State) {
   await invoke('local_save', { state: next });
   state = { ...next, revision: next.revision + 1 };
   dirtyPlan = mobile;
+  resetPlanBackoff();
   await updatePlan();
 }
 export async function localRequest<T>(path: string, init: RequestInit): Promise<T> {
@@ -77,7 +97,7 @@ export function startLocal(deliver: (m: ServerMessage) => void) {
   function run() {
     if (stopped || running || (mobile && document.hidden)) return;
     const at = Date.now();
-    if (!resume && !dirtyPlan && state.revision === revision && at >= last && at < next) return;
+    if (!resume && (!dirtyPlan || at < planRetryAfter) && state.revision === revision && at >= last && at < next) return;
     running = true;
     void serialize(async () => {
       const now = Date.now();
@@ -99,8 +119,10 @@ export function startLocal(deliver: (m: ServerMessage) => void) {
   if (mobile)
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        resume = true;
+        // 仅在离开前台超过 65 秒后重放 welcome，避免切出 1 秒打断强提醒操作弹窗或重复弹逾期 toast
+        if (Date.now() - last > 65000) resume = true;
         dirtyPlan = true;
+        resetPlanBackoff();
         run();
       }
     });
@@ -124,5 +146,8 @@ export async function restore(confirm: (count: number, version: number) => Promi
     next.revision = state.revision;
     await commit(next);
   });
+  if (!mobile) {
+    await Promise.allSettled([invoke('hide_takeover'), invoke('hide_capture')]);
+  }
   location.reload();
 }

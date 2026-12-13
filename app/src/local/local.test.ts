@@ -114,6 +114,14 @@ describe('SQLite 本地引擎', () => {
     expect(() => validated({ ...s, pursuits: [] })).toThrow();
     expect(() => validated({ ...s, pursuits: [...s.pursuits, ...s.pursuits] })).toThrow();
   });
+  it('本地 PATCH 的 importance:3 应映射为强提醒而非弱提醒', () => {
+    const { s, p } = setup();
+    const path = '/pursuits/' + p.id;
+    mutate(s, path, 'PATCH', { version: 1, strength: 'weak' }, now);
+    expect(p.strength).toBe('weak');
+    mutate(s, path, 'PATCH', { version: 2, importance: 3 }, now);
+    expect(p.strength).toBe('strong');
+  });
 });
 
 const ipc = vi.hoisted(() => vi.fn());
@@ -172,7 +180,9 @@ it('导入先校验再确认，取消不写入，确认后使用目标库修订�
     expect(reload).not.toHaveBeenCalled();
     ipc.mockResolvedValueOnce(JSON.stringify(file));
     await restore(confirm);
-    expect(ipc).toHaveBeenLastCalledWith('local_save', { state: { ...empty(), revision: 7 } });
+    expect(ipc).toHaveBeenCalledWith('local_save', { state: { ...empty(), revision: 7 } });
+    expect(ipc).toHaveBeenCalledWith('hide_takeover');
+    expect(ipc).toHaveBeenCalledWith('hide_capture');
     expect(reload).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();

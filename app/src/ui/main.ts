@@ -275,7 +275,7 @@ function renderLogin() {
     </div>
   </div>`;
 
-  wireMode(document, flash);
+  wireMode(document, flash, true);
   const err = $<HTMLDivElement>('#err');
   const go = $<HTMLButtonElement>('#go');
   const user = $<HTMLInputElement>('#user');
@@ -364,7 +364,7 @@ function renderSetup() {
     </div>
   </div>`;
 
-  wireMode(document, flash);
+  wireMode(document, flash, true);
   const err = $<HTMLDivElement>('#err');
   const go = $<HTMLButtonElement>('#go');
   const base = $<HTMLInputElement>('#base');

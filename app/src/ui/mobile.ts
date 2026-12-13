@@ -995,7 +995,7 @@ function openServerSheet() {
   dlg.innerHTML = `
     <div class="md-drag-bar"></div>
     <div class="md-dialog-head">
-      <h3>服务端连接</h3>${switchButton()}
+      <h3>服务端连接</h3>
       <button type="button" class="wd-btn icon" id="srv-close">${ICO.close(18)}</button>
     </div>
     <div class="md-dialog-body">
@@ -1004,6 +1004,7 @@ function openServerSheet() {
         <input class="wd-input" id="srv-url" value="${esc(loadConfig().baseUrl)}" placeholder="http://192.168.1.10:8091" autocomplete="off">
         <div class="probe" id="srv-probe">换地址会清掉当前登录会话</div>
       </div>
+      <div style="margin-top:12px">${switchButton()}</div>
     </div>
     <div class="md-dialog-foot">
       <button type="button" class="wd-btn tonal" id="srv-test">测试连接</button>
@@ -1283,7 +1284,7 @@ function renderAuth(needed: boolean) {
     </div>
   </div>`;
 
-  wireMode(host, toast);
+  wireMode(host, toast, true);
   const err = document.getElementById('err')!;
   const base = document.getElementById('base') as HTMLInputElement;
   const probeEl = document.getElementById('probe')!;

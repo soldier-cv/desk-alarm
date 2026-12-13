@@ -1,33 +1,51 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::io::Write;
+use std::io::{Read, Write};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FsExt, OpenOptions};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TABLES: [&str; 4] = ["pursuits", "steps", "followups", "nudges"];
+const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024;
 
 fn open(app: &AppHandle) -> Result<Connection> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let db = Connection::open(dir.join("local.sqlite3"))?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    let _ = db.pragma_update(None, "journal_mode", "WAL");
     init(&db)?;
     Ok(db)
 }
 fn init(db: &Connection) -> Result<()> {
-    match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-        0 => db.execute_batch("BEGIN IMMEDIATE;
-          CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS pursuits(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS steps(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS followups(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS nudges(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-          PRAGMA user_version=1; COMMIT;")?,
-        1 => (),
-        _ => return Err("本地数据库版本过高，请升级客户端".into()),
+    db.execute_batch("BEGIN IMMEDIATE;")?;
+    let res = (|| -> Result<()> {
+        match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+            0 => db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS pursuits(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS steps(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS followups(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS nudges(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                 PRAGMA user_version=1;",
+            )?,
+            1 => (),
+            _ => return Err("本地数据库版本过高，请升级客户端".into()),
+        }
+        Ok(())
+    })();
+    match res {
+        Ok(()) => {
+            db.execute_batch("COMMIT;")?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK;");
+            Err(e)
+        }
     }
-    Ok(())
 }
 fn load(db: &mut Connection) -> Result<Value> {
     let tx = db.transaction()?;
@@ -82,45 +100,71 @@ fn save(db: &mut Connection, state: Value) -> Result<()> {
 }
 #[tauri::command]
 pub async fn local_load(app: AppHandle) -> std::result::Result<Value, String> {
-    open(&app)
-        .and_then(|mut db| load(&mut db))
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        open(&app)
+            .and_then(|mut db| load(&mut db))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn local_save(app: AppHandle, state: Value) -> std::result::Result<(), String> {
-    open(&app)
-        .and_then(|mut db| save(&mut db, state))
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        open(&app)
+            .and_then(|mut db| save(&mut db, state))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn local_backup(
     app: AppHandle,
     data: Option<String>,
 ) -> std::result::Result<Option<String>, String> {
-    let dialog = app.dialog().file().add_filter("DeskAlarm", &["json"]);
-    if let Some(text) = data {
-        let Some(path) = dialog
-            .set_file_name("deskalarm-backup.json")
-            .blocking_save_file()
-        else {
-            return Ok(None);
-        };
-        let mut opts = OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        app.fs()
-            .open(path, opts)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
-            .map_err(|e| e.to_string())?;
-        Ok(Some(String::new()))
-    } else {
-        let Some(path) = dialog.blocking_pick_file() else {
-            return Ok(None);
-        };
-        app.fs()
-            .read_to_string(path)
-            .map(Some)
-            .map_err(|e| e.to_string())
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(text) = data {
+            let dialog = app.dialog().file().add_filter("DeskAlarm", &["json"]);
+            let Some(path) = dialog
+                .set_file_name("deskalarm-backup.json")
+                .blocking_save_file()
+            else {
+                return Ok(None);
+            };
+            let mut opts = OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            app.fs()
+                .open(path, opts)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+                .map_err(|e| e.to_string())?;
+            Ok(Some(String::new()))
+        } else {
+            // Android 部分 ROM 对 .json 的 MIME 识别为 application/octet-stream，不加扩展名过滤避免文件置灰不可选
+            #[cfg(target_os = "android")]
+            let dialog = app.dialog().file();
+            #[cfg(not(target_os = "android"))]
+            let dialog = app.dialog().file().add_filter("DeskAlarm", &["json"]);
+            let Some(path) = dialog.blocking_pick_file() else {
+                return Ok(None);
+            };
+            let mut opts = OpenOptions::new();
+            opts.read(true);
+            let file = app.fs().open(path, opts).map_err(|e| e.to_string())?;
+            let mut buf = Vec::new();
+            file.take(MAX_BACKUP_BYTES + 1)
+                .read_to_end(&mut buf)
+                .map_err(|e| e.to_string())?;
+            if buf.len() as u64 > MAX_BACKUP_BYTES {
+                return Err("备份文件超过 16 MB 上限，请确认是否选错了文件".into());
+            }
+            String::from_utf8(buf)
+                .map(Some)
+                .map_err(|_| "备份文件不是有效的 UTF-8 文本".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[cfg(test)]
 mod tests {

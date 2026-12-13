@@ -168,10 +168,12 @@ export function alarmPlan(s: State, now: number) {
       }
       if (strong) {
         let t = at;
-        while (t < limit) {
+        // 单条非周期强提醒最多预排未来 14 天且不超过 64 个档位，避免 Android SharedPreferences 膨胀
+        const strongLimit = Math.min(limit, Math.max(now, due) + 14 * 86400000);
+        while (t < strongLimit && times.length < 64) {
           t = nextAllowed(p, nextStrong(due, t), settings);
-          if (!Number.isFinite(t) || expired(due, t, settings) || t > limit) break;
-          times.push(t);
+          if (!Number.isFinite(t) || expired(due, t, settings) || t > strongLimit) break;
+          if (!seen.has(key(p, due, t))) times.push(t);
         }
       } else {
         const second = nextAllowed(p, due + 30 * minute, settings);

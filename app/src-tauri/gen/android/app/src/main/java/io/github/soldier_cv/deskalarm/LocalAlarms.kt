@@ -30,16 +30,22 @@ object LocalAlarms {
 
     @Synchronized
     fun change(c: Context, local: Boolean) {
+        val changed = enabled(c) != local
         val edit = prefs(c).edit().putBoolean(MODE, local)
         if (local) {
             edit.remove(DeskAlarmKeepAliveService.KEY_TOKEN).remove(DeskAlarmKeepAliveService.KEY_BASE)
+        } else {
+            edit.remove(PLAN)
+        }
+        // 先同步落盘模式开关，再停服务与清理残留闹钟，避免运行中的服务仍按旧模式重建闹钟
+        check(edit.commit())
+        if (local) {
+            DeskAlarmKeepAliveService.cancelAllAlarms(c)
             c.stopService(Intent(c, DeskAlarmKeepAliveService::class.java))
         } else {
             c.getSystemService(AlarmManager::class.java).cancel(alarm(c))
-            edit.remove(PLAN)
         }
-        if (enabled(c) != local) c.getSystemService(NotificationManager::class.java).cancelAll()
-        check(edit.commit())
+        if (changed) c.getSystemService(NotificationManager::class.java).cancelAll()
     }
 
     @Synchronized
@@ -55,7 +61,13 @@ object LocalAlarms {
     }
 
     private fun schedule(c: Context, plan: JSONArray) {
-        val next = (0 until plan.length()).minOfOrNull { plan.getJSONObject(it).getJSONArray("times").getLong(0) }
+        var next: Long? = null
+        for (i in 0 until plan.length()) {
+            val times = plan.getJSONObject(i).optJSONArray("times") ?: continue
+            if (times.length() == 0) continue
+            val t = times.getLong(0)
+            if (next == null || t < next) next = t
+        }
         if (next == null) {
             c.getSystemService(AlarmManager::class.java).cancel(alarm(c))
             return
@@ -67,9 +79,13 @@ object LocalAlarms {
         val am = c.getSystemService(AlarmManager::class.java)
         val op = alarm(c)
         try {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
-        } catch (_: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
+            }
+        } catch (_: Exception) {
+            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op) } catch (_: Exception) {}
         }
     }
 
@@ -90,12 +106,17 @@ object LocalAlarms {
             cal.set(Calendar.HOUR_OF_DAY, end / 60)
             cal.set(Calendar.MINUTE, end % 60)
             cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
             wakeAt(c, cal.timeInMillis)
             return
         }
         for (i in plan.length() - 1 downTo 0) {
             val group = plan.getJSONObject(i)
-            val times = group.getJSONArray("times")
+            val times = group.optJSONArray("times")
+            if (times == null || times.length() == 0) {
+                plan.remove(i)
+                continue
+            }
             if (times.getLong(0) > now) continue
             // Doze 可能把多个档位合并到一次唤醒，只发最新的一条。
             while (times.length() > 0 && times.getLong(0) <= now) times.remove(0)

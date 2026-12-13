@@ -3,7 +3,7 @@ import { validated, type State } from './model';
 
 const format = 'deskalarm.local';
 const version = 1;
-const envelope = z.object({ format: z.string(), version: z.int().positive(), exportedAt: z.iso.datetime() });
+const envelope = z.object({ format: z.string(), version: z.int().positive(), exportedAt: z.iso.datetime({ offset: true }) });
 
 export function encodeBackup(snapshot: State) {
   const { revision: _, ...state } = validated(snapshot);

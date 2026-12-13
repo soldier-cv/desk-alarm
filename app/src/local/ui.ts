@@ -29,12 +29,18 @@ async function change(local: boolean, first = false) {
     return;
   if (isLocal()) await stopLocal();
   try {
-    if ((await getPlatform()) === 'android') await invoke('plugin:push|set_local', { enabled: local });
+    const plat = await getPlatform();
+    if (plat === 'android') {
+      await invoke('plugin:push|set_local', { enabled: local });
+    } else {
+      // 重载前先隐藏桌面置顶接管窗与速记窗，防止接管窗因失去事件监听卡死屏幕
+      await Promise.allSettled([invoke('hide_takeover'), invoke('hide_capture')]);
+    }
     localStorage.setItem(MODE_KEY, local ? 'local' : 'online');
     location.reload();
   } catch (e) {
     resumeLocal();
-    throw new Error(`切换失败：${String(e)}`);
+    throw new Error(`切换失败：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 export function wireMode(host: ParentNode, notify: Notify, first = false) {
@@ -44,7 +50,15 @@ export function wireMode(host: ParentNode, notify: Notify, first = false) {
       b.onclick = () => {
         b.disabled = true;
         void fn()
-          .catch((e) => notify(e?.name === 'ZodError' ? '备份数据不完整或格式错误' : String(e)))
+          .catch((e) =>
+            notify(
+              e?.name === 'ZodError'
+                ? '备份数据不完整或格式错误'
+                : e instanceof Error
+                  ? e.message
+                  : String(e),
+            ),
+          )
           .finally(() => {
             b.disabled = false;
           });

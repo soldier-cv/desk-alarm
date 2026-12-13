@@ -822,5 +822,26 @@ class DeskAlarmKeepAliveService : Service() {
 
         @Volatile
         var INSTANCE: DeskAlarmKeepAliveService? = null
+
+        /** 切入本地模式时无条件清理在线保活服务的残留闹钟（即使服务已被系统回收）。 */
+        fun cancelAllAlarms(c: Context) {
+            val am = c.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val items = listOf(
+                ACTION_WAKE to REQ_PLAN,
+                ACTION_QUIET_START to REQ_QUIET_START,
+                ACTION_QUIET_END to REQ_QUIET_END,
+            )
+            for ((action, code) in items) {
+                val intent = Intent(c, DeskAlarmKeepAliveService::class.java).setAction(action)
+                val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    PendingIntent.getForegroundService(c, code, intent, flags)
+                } else {
+                    PendingIntent.getService(c, code, intent, flags)
+                }
+                try { am.cancel(pi) } catch (_: Exception) {}
+                pi.cancel()
+            }
+        }
     }
 }

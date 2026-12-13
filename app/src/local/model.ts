@@ -8,6 +8,7 @@ import {
   strengthOfImportance,
   type CreatePursuitRequest,
   type FollowupRequest,
+  type Importance,
   type Pursuit,
   type StepEdit,
   type MyStats,
@@ -259,12 +260,15 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
     };
   if (target || op === 'steps') {
     const b = body as UpdateStepRequest;
-    const x = target ?? makeStep(p.id, b.text!, s.steps.length, now);
+    const nextPos = s.steps
+      .filter((x) => x.pursuitId === p.id)
+      .reduce((max, x) => Math.max(max, x.position), -1) + 1;
+    const x = target ?? makeStep(p.id, b.text!, nextPos, now);
     if (!target) s.steps.push(x);
     if (b.text !== undefined) x.text = text.parse(b.text);
-    if (b.state) {
-      x.state = b.state;
-      x.doneAt = b.state === 'done' ? now : null;
+    if (b.state !== undefined) {
+      x.state = step.shape.state.parse(b.state);
+      x.doneAt = x.state === 'done' ? now : null;
     }
     touch(p, now);
     return { step: x, pursuit: expand(s, p, now) };
@@ -273,9 +277,34 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
   if (b.version !== p.version) throw new Conflict(expand(s, p, now));
   if (op === 'followup') followUp(s, p, body as FollowupRequest, now);
   else if (method === 'PATCH') {
-    const updated = item.parse({ ...p, ...b, dueAt: 'dueAt' in b ? timestamp(b.dueAt) : p.dueAt });
+    const patch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(b as unknown as Record<string, unknown>)) {
+      if (v !== undefined) patch[k] = v;
+    }
+    if ('note' in patch) patch.note = typeof patch.note === 'string' ? patch.note.trim() || null : null;
+    if ('project' in patch) patch.project = typeof patch.project === 'string' ? patch.project.trim() || null : null;
+    if ('dueAt' in patch) patch.dueAt = timestamp(patch.dueAt as number | string | null | undefined);
+    if (!('strength' in patch) && 'importance' in patch) {
+      patch.strength = strengthOfImportance(patch.importance as Importance);
+    }
+    const updated = item.parse({ ...p, ...patch });
     if (updated.dueAt !== p.dueAt || updated.strength !== p.strength || updated.status !== p.status)
       acknowledge(s, p.id);
+    if (updated.status !== p.status) {
+      if (updated.status === 'done') {
+        updated.completedAt = now;
+        for (const x of s.steps) {
+          if (x.pursuitId === p.id && x.state !== 'done') {
+            x.state = 'done';
+            x.doneAt = now;
+          }
+        }
+      } else if (updated.status === 'archived') {
+        updated.completedAt = updated.completedAt ?? now;
+      } else if (updated.status === 'active') {
+        updated.completedAt = null;
+      }
+    }
     Object.assign(p, updated);
     touch(p, now);
   } else throw new Error('本地模式不支持此操作');

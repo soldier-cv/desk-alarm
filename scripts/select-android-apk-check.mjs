@@ -2,7 +2,7 @@
  * select-android-apk.sh 反例与正例。
  * 用法：node scripts/select-android-apk-check.mjs
  */
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,19 +18,17 @@ const ok = (name, cond, detail = '') => {
   else { fail++; console.log(`  FAIL  ${name}  ${detail}`); }
 };
 
-function makeApk(path, abis) {
+function makeApk(path, abis, libName = 'libdeskalarm_lib.so') {
   mkdirSync(dirname(path), { recursive: true });
-  // 最小 zip：每个 ABI 放一个假 .so
   const entries = [];
   for (const abi of abis) {
-    const name = `lib/${abi}/libdesk_alarm.so`;
-    const data = Buffer.from(`fake-${abi}`);
+    const name = `lib/${abi}/${libName}`;
+    const data = Buffer.from(`fake-${abi}-${libName}`);
     entries.push({ name, data });
   }
   writeFileSync(path, zipStore(entries));
 }
 
-// 手写 store-only zip，避免依赖系统 zip 工具写内容。
 function zipStore(entries) {
   const parts = [];
   const central = [];
@@ -39,9 +37,9 @@ function zipStore(entries) {
     const nameBuf = Buffer.from(name, 'utf8');
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4); // version needed
-    local.writeUInt16LE(0, 6); // flags
-    local.writeUInt16LE(0, 8); // store
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(0, 12);
     local.writeUInt32LE(crc32(data), 14);
@@ -95,24 +93,75 @@ function crc32(buf) {
   return (~c) >>> 0;
 }
 
+const normPath = (p) => String(p || '').replace(/\\/g, '/').replace(/^\/([a-zA-Z])\//, (_, d) => `${d.toUpperCase()}:/`);
+
+function resolveBash() {
+  if (process.platform !== 'win32') return 'bash';
+  for (const cand of [
+    process.env.GIT_BASH,
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+  ]) {
+    if (cand && existsSync(cand)) return cand;
+  }
+  return 'bash';
+}
+const BASH = resolveBash();
+
 function run(args, cwd) {
-  return spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8', cwd });
+  const toBash = (s) => (process.platform === 'win32' ? s.replace(/\\/g, '/') : s);
+  return spawnSync(BASH, [toBash(SCRIPT), ...args.map(toBash)], { encoding: 'utf8', cwd });
 }
 
 const base = mkdtempSync(join(tmpdir(), 'select-apk-'));
 try {
   console.log('select-android-apk 反例/正例\n');
 
-  // 正例：唯一 universal，双 ABI
+  // 正例：唯一 universal，双 ABI + 核心 Rust 库 + 真值 SHA-256
   const goodDir = join(base, 'good');
   const goodApk = join(goodDir, 'universal', 'release', 'app-universal-release.apk');
   makeApk(goodApk, ['arm64-v8a', 'armeabi-v7a']);
+  const expectedSha = createHash('sha256').update(readFileSync(goodApk)).digest('hex');
   {
-    const r = run(['--dir', goodDir, '--print-sha'], base);
-    ok('唯一 universal 双 ABI 选出', r.status === 0, r.stderr);
-    const lines = (r.stdout || '').trim().split('\n');
-    ok('正例输出路径', lines[0] === goodApk, lines[0]);
-    ok('正例输出 SHA256', /^SHA256=[0-9a-f]{64}$/.test(lines[1] || ''), lines[1]);
+    const r = run(['--dir', goodDir, '--require-lib', 'libdeskalarm_lib.so', '--print-sha'], base);
+    ok('唯一 universal 双 ABI + 核心库选出', r.status === 0, r.stderr);
+    const lines = (r.stdout || '').trim().split(/\r?\n/);
+    ok('正例输出路径', normPath(lines[0]).toLowerCase() === normPath(goodApk).toLowerCase(), lines[0]);
+    ok('正例输出真实 SHA256 一致', lines[1] === `SHA256=${expectedSha}`, `${lines[1]} vs SHA256=${expectedSha}`);
+  }
+
+  // 正例：父目录含 debug（如工作区路径含 debug-ci）不应误杀合法 release 包
+  const debugParent = join(base, 'debug-ci', 'outputs');
+  const debugParentApk = join(debugParent, 'universal', 'release', 'app-universal-release.apk');
+  makeApk(debugParentApk, ['arm64-v8a', 'armeabi-v7a']);
+  {
+    const r = run(['--dir', debugParent, '--require-lib', 'libdeskalarm_lib.so'], base);
+    ok('父目录含 debug 不误杀 release 包', r.status === 0, r.stderr);
+  }
+
+  // 正例：同目录含 unsigned 产物时自动过滤，只选出已签名 release
+  const withUnsigned = join(base, 'mixed-sig');
+  makeApk(join(withUnsigned, 'universal', 'release', 'app-universal-release.apk'), ['arm64-v8a', 'armeabi-v7a']);
+  makeApk(join(withUnsigned, 'universal', 'release', 'app-universal-release-unsigned.apk'), ['arm64-v8a', 'armeabi-v7a']);
+  {
+    const r = run(['--dir', withUnsigned], base);
+    ok('忽略 unsigned 仅选已签名包', r.status === 0 && /app-universal-release\.apk$/i.test((r.stdout || '').trim()), r.stdout || r.stderr);
+  }
+
+  // 正例：路径含空格
+  const spaceDir = join(base, 'dir with space');
+  makeApk(join(spaceDir, 'universal', 'release', 'app-universal-release.apk'), ['arm64-v8a', 'armeabi-v7a']);
+  {
+    const r = run(['--dir', spaceDir], base);
+    ok('路径含空格正常选出', r.status === 0, r.stderr);
+  }
+
+  // 反例：父目录含 universal，但内部只有 arm64 单架构包（不得绕过）
+  const fakeParent = join(base, 'universal', 'outputs');
+  makeApk(join(fakeParent, 'arm64', 'release', 'app-arm64-release.apk'), ['arm64-v8a', 'armeabi-v7a']);
+  {
+    const r = run(['--dir', fakeParent], base);
+    ok('父目录含 universal 不得绕过单架构限制', r.status !== 0, r.stdout);
   }
 
   // 反例：仅有 arm64 单架构包，没有 universal 目录
@@ -143,32 +192,31 @@ try {
     ok('漏 ABI 提示', /armeabi-v7a/.test(r.stderr || ''), r.stderr);
   }
 
-  // 反例：debug 产物
+  // 反例：双 ABI 存在第三方 .so，但缺少 Rust 核心库 libdeskalarm_lib.so
+  const wrongLib = join(base, 'wrong-lib');
+  makeApk(join(wrongLib, 'universal', 'release', 'app.apk'), ['arm64-v8a', 'armeabi-v7a'], 'libc++_shared.so');
+  {
+    const r = run(['--dir', wrongLib, '--require-lib', 'libdeskalarm_lib.so'], base);
+    ok('缺核心 Rust 库 libdeskalarm_lib.so 时中止', r.status !== 0 && /libdeskalarm_lib\.so/.test(r.stderr || ''), r.stderr || r.stdout);
+  }
+
+  // 反例：debug 产物（含大写 Debug 目录）
   const dbg = join(base, 'dbg');
-  makeApk(join(dbg, 'universal', 'debug', 'app-universal-debug.apk'), ['arm64-v8a', 'armeabi-v7a']);
+  makeApk(join(dbg, 'universal', 'Debug', 'app-universal-Debug.apk'), ['arm64-v8a', 'armeabi-v7a']);
   {
     const r = run(['--dir', dbg], base);
-    ok('debug 产物中止', r.status !== 0, r.stdout);
+    ok('debug 产物（不区分大小写）中止', r.status !== 0, r.stdout);
   }
 
-  // 同文件两次选出的 SHA 一致（模拟验签与上传共用）
+  // 工作流已接入 CI 且不再含退回首个 APK 的兜底
   {
-    const r1 = run(['--dir', goodDir, '--print-sha'], base);
-    const r2 = run(['--dir', goodDir, '--print-sha'], base);
-    const s1 = (r1.stdout || '').trim().split('\n')[1];
-    const s2 = (r2.stdout || '').trim().split('\n')[1];
-    ok('两次选出 SHA 一致', r1.status === 0 && s1 === s2, `${s1} vs ${s2}`);
-  }
-
-  // 工作流不再含退回首个 APK 的兜底
-  {
-    const { readFileSync } = await import('node:fs');
     const wf = readFileSync(join(ROOT, '../.github/workflows/build.yml'), 'utf8');
-    ok('工作流调用 select-android-apk.sh', /select-android-apk\.sh/.test(wf));
+    ok('工作流调用 select-android-apk.sh 且核对核心库', /select-android-apk\.sh[^\n]*--require-lib\s+libdeskalarm_lib\.so/.test(wf));
+    ok('工作流 checks job 接入 select-android-apk-check.mjs', /select-android-apk-check\.mjs/.test(wf));
     ok('工作流不再 head -n1 退回首个 APK', !/APK="\$\(find[^\n]*head -n1\)"/.test(wf) && !/\|\| APK="\$\(find/.test(wf));
   }
 } finally {
-  rmSync(base, { recursive: true, force: true });
+  try { rmSync(base, { recursive: true, force: true, maxRetries: 3 }); } catch {}
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
