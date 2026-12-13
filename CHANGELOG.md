@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Fixed
+- Android 发版选包不再在缺少 `universal` 目录时退回首个 APK：验签与上传共用 `scripts/select-android-apk.sh`，缺变体、多候选或漏 ABI 时中止；上传前核对与验签产物相同的 SHA-256。反例见 `scripts/select-android-apk-check.mjs`。
+
 ## [v2.6.0] - 2026-12-13
 
 ### Added

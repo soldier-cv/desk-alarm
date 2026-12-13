@@ -54,6 +54,8 @@ CI 会把 keystore 解码到 `gen/android/app/release.jks`，把口令写进 `ge
 
 APK 版本号由 tag 决定：`scripts/set-version.mjs` 更新 `tauri.conf.json`，Tauri 据此生成 `versionName` 和 `versionCode`（`major*1000000 + minor*1000 + patch`）。tag 不递增会导致用户看不到更新。
 
+CI 验签与上传通过 `scripts/select-android-apk.sh` 选定唯一 `universal` APK（缺包、多候选或包内缺少 `arm64-v8a`/`armeabi-v7a` 原生库时直接失败，不会退回其它架构包）。
+
 产物：`desk-alarm_<版本>_android-universal.apk`，同时出现在 GitHub Release 和 Gitee Release。移动端不装 Tauri updater 的静默安装包，但应用内更新仍会读 `latest.json`，取其中 `android` 条目的 APK 地址交给 `apk-installer` 用 DownloadManager 安装；用户也可以从 Release 页手动下载。
 
 ## 构建步骤（离线调试，在有 SDK 的机器上）

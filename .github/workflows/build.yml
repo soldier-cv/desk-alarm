@@ -380,11 +380,13 @@ jobs:
         run: |
           set -euo pipefail
           APK_DIR=app/src-tauri/gen/android/app/build/outputs/apk
-          APK="$(find "$APK_DIR" -type f -name '*.apk' ! -name '*unsigned*' | grep -i '/universal/' | head -n1 || true)"
-          [ -n "$APK" ] || APK="$(find "$APK_DIR" -type f -name '*.apk' ! -name '*unsigned*' | head -n1)"
-          [ -n "$APK" ] || { echo "::error::没找到 APK"; exit 1; }
+          # 选包与 ABI 核对统一走脚本：缺 universal / 多候选 / 缺 ABI 直接失败，不退回首个 APK
+          SELECT_OUT="$(bash scripts/select-android-apk.sh --dir "$APK_DIR" --print-sha)"
+          APK="$(printf '%s\n' "$SELECT_OUT" | sed -n '1p')"
+          APK_SHA="$(printf '%s\n' "$SELECT_OUT" | sed -n 's/^SHA256=//p')"
+          [ -n "$APK" ] && [ -n "$APK_SHA" ] || { echo "::error::选包失败"; exit 1; }
           echo "APK=$APK"
-          case "$APK" in *debug*) echo "::error::产物是 debug 签名，不能发版"; exit 1;; esac
+          echo "APK_SHA=$APK_SHA"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certs.txt
           # keytool 的输出带冒号，Secret 里贴带冒号的也认，两边统一去掉冒号和空白
@@ -396,6 +398,7 @@ jobs:
           fi
           echo "签名指纹校验通过"
           echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "APK_SHA256=$APK_SHA" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -420,13 +423,17 @@ jobs:
             sleep 5
           done
           gh release view "$TAG" >/dev/null 2>&1 || { echo "::error::Release $TAG 未创建（tag 是否已推到远端？）"; exit 1; }
+          # 只上传验签步骤选出的同一份产物；缺 env 说明验签未跑或失败，禁止重新 find
           APK="${APK_PATH:-}"
-          if [ -z "$APK" ]; then
-            APK_DIR=app/src-tauri/gen/android/app/build/outputs/apk
-            APK="$(find "$APK_DIR" -type f -name '*.apk' ! -name '*unsigned*' | grep -i '/universal/' | head -n1 || true)"
-            [ -n "$APK" ] || APK="$(find "$APK_DIR" -type f -name '*.apk' ! -name '*unsigned*' | head -n1)"
+          EXPECT_SHA="${APK_SHA256:-}"
+          [ -n "$APK" ] || { echo "::error::缺少 APK_PATH（验签步骤未写出已验产物）"; exit 1; }
+          [ -n "$EXPECT_SHA" ] || { echo "::error::缺少 APK_SHA256"; exit 1; }
+          [ -f "$APK" ] || { echo "::error::已验 APK 不存在: $APK"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA" != "$EXPECT_SHA" ]; then
+            echo "::error::上传文件与验签文件 SHA-256 不一致：期望 $EXPECT_SHA，实际 $ACTUAL_SHA"
+            exit 1
           fi
-          [ -n "$APK" ] || { echo "::error::没找到 APK"; exit 1; }
           NAME="desk-alarm_${V}_android-universal.apk"
           cp "$APK" "$NAME"
           for attempt in 1 2 3 4 5; do
