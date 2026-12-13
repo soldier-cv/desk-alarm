@@ -10,6 +10,17 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 
 @InvokeArg
+class ModeArgs { var enabled: Boolean = false }
+
+@InvokeArg
+class PlanArgs {
+  lateinit var plan: String
+  var silent: Boolean = false
+  var quietStart: Int = 0
+  var quietEnd: Int = 0
+}
+
+@InvokeArg
 class PushStartArgs {
   lateinit var baseUrl: String
   lateinit var token: String
@@ -22,6 +33,23 @@ class PushStartArgs {
 @TauriPlugin
 class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) {
   @Command
+  fun setLocal(invoke: Invoke) {
+    try {
+      LocalAlarms.change(activity, invoke.parseArgs(ModeArgs::class.java).enabled)
+      invoke.resolve()
+    } catch (ex: Exception) { invoke.reject(ex.message ?: "切换本地提醒失败") }
+  }
+
+  @Command
+  fun schedule(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(PlanArgs::class.java)
+      LocalAlarms.replace(activity, args)
+      invoke.resolve()
+    } catch (ex: Exception) { invoke.reject(ex.message ?: "本地提醒排程失败") }
+  }
+
+  @Command
   fun start(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(PushStartArgs::class.java)
@@ -29,6 +57,7 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
         invoke.reject("缺少服务端地址或 token")
         return
       }
+      check(!LocalAlarms.enabled(activity))
       val intent = Intent(activity, DeskAlarmKeepAliveService::class.java)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         activity.startForegroundService(intent)

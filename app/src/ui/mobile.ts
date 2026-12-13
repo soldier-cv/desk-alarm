@@ -1,3 +1,5 @@
+import { isLocal, startLocal } from '../local/runtime';
+import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
  * Android 端 M3 界面：默认首页「今日」+ 5 Tab 导航（今日 / 计划 / 待办 / 看板 / 设置）+ 全局 FAB 随手记 Sheet。
  */
@@ -52,9 +54,17 @@ function showNextMobileTakeover() {
   showMobileTakeover(mobileTakeoverQueue[0], mobileTakeoverQueue.length);
 }
 
+function removeMobileTakeover(id: string) {
+  const i = mobileTakeoverQueue.findIndex(x => x.id === id);
+  if (i < 0) return;
+  mobileTakeoverQueue.splice(i, 1);
+  showNextMobileTakeover();
+}
+
 const control = new FollowupController({
   onNotify: (p, reason, attempt) => {
     // 系统通知由原生保活服务发出，WebView 只做前台轻提示避免重复
+    if (isLocal()) notify(p.text, reason);
     toast(`${p.text} · ${reason}${attempt > 1 ? ` · 第 ${attempt} 次` : ''}`);
   },
   onTakeover: (p) => {
@@ -64,12 +74,8 @@ const control = new FollowupController({
     showNextMobileTakeover();
   },
   onStop: (p, reason) => {
-    const i = mobileTakeoverQueue.findIndex((x) => x.id === p.id);
-    if (i >= 0) {
-      mobileTakeoverQueue.splice(i, 1);
-      showNextMobileTakeover();
-    }
-    if (reason === 'elsewhere' && Date.now() - (localHandled.get(p.id) ?? 0) > 3000) {
+    removeMobileTakeover(p.id);
+    if (!isLocal() && reason === 'elsewhere' && Date.now() - (localHandled.get(p.id) ?? 0) > 3000) {
       toast('这条已在别的设备上处理掉了');
     }
     void refresh();
@@ -88,7 +94,7 @@ function esc(s: string): string {
 
 function notify(title: string, body: string) {
   if (!hasTauri()) return;
-  void invoke('ping', { title, body }).catch(() => {});
+  void invoke('ping', { title, body, sound: loadConfig().settings.sound }).catch(() => {});
 }
 
 let toastTimer: number | null = null;
@@ -927,7 +933,8 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
       ...(extra.to ? { to: Number(extra.to) } : {}),
     });
     noteFollowup(id, action, levelForStrength(p.strength));
-    control.acknowledge(action);
+    if (control.current?.id === id) control.acknowledge(action);
+    removeMobileTakeover(id);
     toast(action === 'done' ? '已完成' : action === 'archive' ? '已归档' : '已记下');
     if (view === 'detail') setView(lastTab);
     void refresh();
@@ -988,7 +995,7 @@ function openServerSheet() {
   dlg.innerHTML = `
     <div class="md-drag-bar"></div>
     <div class="md-dialog-head">
-      <h3>服务端连接</h3>
+      <h3>服务端连接</h3>${switchButton()}
       <button type="button" class="wd-btn icon" id="srv-close">${ICO.close(18)}</button>
     </div>
     <div class="md-dialog-body">
@@ -1006,6 +1013,7 @@ function openServerSheet() {
   document.body.appendChild(mask);
 
   const close = () => mask.remove();
+  wireMode(dlg, toast);
   const url = dlg.querySelector<HTMLInputElement>('#srv-url')!;
   const probe = dlg.querySelector<HTMLElement>('#srv-probe')!;
   dlg.querySelector('#srv-close')!.addEventListener('click', close);
@@ -1035,6 +1043,7 @@ function renderSettings() {
   const u = loadConfig().user;
   const s = loadConfig().settings;
   host.innerHTML = `<div class="set-scroll">
+    ${modeCard(true)}
     <div class="set-group">
       <div class="who">
         <div class="avatar">${esc((u?.username ?? '?').slice(0, 1).toUpperCase())}</div>
@@ -1052,7 +1061,7 @@ function renderSettings() {
       </div>
     </div>
     <div class="set-group">
-      <h3>推进节奏（所有设备同步生效）</h3>
+      <h3>推进节奏${isLocal() ? '（仅本机）' : '（所有设备同步生效）'}</h3>
       <div class="set-field"><label>逾期多少天自动归档</label><input class="input" id="pf-archive-days" type="number" min="1" value="${s.archiveAfterDays}"></div>
       <div class="set-field"><label>每日聚焦时刻</label><input class="input" id="pf-focus" type="time" value="${minText(s.focusAtMin)}"></div>
       <div class="set-field"><label>静音开始</label><input class="input" id="pf-quiet-start" type="time" value="${minText(s.quietStartMin)}"></div>
@@ -1079,7 +1088,11 @@ function renderSettings() {
     </div>
   </div>`;
 
-  document.getElementById('m-open-srv')!.onclick = () => openServerSheet();
+  wireMode(host, toast);
+  if (isLocal()) {
+    host.querySelector('.who')?.closest('.set-group')?.remove();
+    host.querySelector('#m-open-srv')?.closest('.set-group')?.remove();
+  } else document.getElementById('m-open-srv')!.onclick = () => openServerSheet();
   const tf = (id: string) => document.getElementById(id) as HTMLInputElement;
   const pfMsg = document.getElementById('pf-msg')!;
   document.getElementById('pf-save')!.onclick = async () => {
@@ -1098,9 +1111,9 @@ function renderSettings() {
     try {
       const r = await api.patchSettings(patch);
       saveConfig({ settings: r.settings });
-      pfMsg.textContent = '已保存，所有设备同步生效'; pfMsg.className = 'probe ok';
+      pfMsg.textContent = isLocal() ? '已保存到本机' : '已保存，所有设备同步生效'; pfMsg.className = 'probe ok';
     } catch {
-      pfMsg.textContent = '保存失败，请检查服务端连接'; pfMsg.className = 'probe bad';
+      pfMsg.textContent = isLocal() ? '保存失败，请检查输入或本机存储' : '保存失败，请检查服务端连接'; pfMsg.className = 'probe bad';
     }
   };
   document.getElementById('m-theme-seg')!.addEventListener('click', (ev) => {
@@ -1113,7 +1126,8 @@ function renderSettings() {
   });
   document.getElementById('open-about')!.onclick = () => openAbout();
   document.getElementById('ping')!.onclick = () => { notify('试响', '如果你看到这条通知，说明手机通知正常'); toast('已发测试通知'); };
-  document.getElementById('logout')!.onclick = async () => {
+  if (isLocal()) document.getElementById('logout')!.remove();
+  else document.getElementById('logout')!.onclick = async () => {
     const ok = await openConfirmDialog({
       title: '退出当前账号？',
       detail: '退出后将停止本机提醒，需重新登录。',
@@ -1163,6 +1177,7 @@ function onRealtime(msg: ServerMessage) {
       break;
     }
     case 'pursuit.overdue_digest':
+      if (isLocal()) notify(`有 ${msg.count} 条提醒已逾期未处理`, msg.sample);
       toast(`有 ${msg.count} 条提醒已逾期未处理 · ${msg.sample.slice(0, 20)}`);
       void refresh();
       break;
@@ -1182,6 +1197,7 @@ function onRealtime(msg: ServerMessage) {
     case 'pursuit.followed':
       noteFollowup(msg.pursuit.id, msg.action, levelForStrength(msg.pursuit.strength));
       control.dismissedElsewhere(msg.pursuit.id);
+      removeMobileTakeover(msg.pursuit.id);
       void refresh();
       break;
     case 'pursuit.nudge':
@@ -1262,10 +1278,12 @@ function renderAuth(needed: boolean) {
       <div class="err" id="err"></div>
       <button type="button" class="btn solid block" id="go">${needed ? '创建管理员' : '登录'}</button>
       ${needed ? '<div class="foot">服务端已有管理员？<a id="to-login">去登录</a></div>' : ''}
+      ${switchButton()}
       <button type="button" class="btn ghost block" id="about-link" style="margin-top:12px">关于 / 检查更新</button>
     </div>
   </div>`;
 
+  wireMode(host, toast);
   const err = document.getElementById('err')!;
   const base = document.getElementById('base') as HTMLInputElement;
   const probeEl = document.getElementById('probe')!;
@@ -1328,7 +1346,11 @@ function boot() {
     b.onclick = () => setView(b.dataset.tab as Tab);
   });
   document.getElementById('m-fab')!.onclick = () => openCaptureSheet();
-  document.getElementById('conn')!.onclick = () => openServerSheet();
+  if (isLocal()) {
+    document.getElementById('conn')!.textContent = '本地使用';
+    document.getElementById('conn')!.setAttribute('aria-label', '本地设置');
+  }
+  document.getElementById('conn')!.onclick = () => isLocal() ? setView('settings') : openServerSheet();
   document.getElementById('m-theme')!.onclick = () => {
     saveTheme(loadTheme() === 'dark' ? 'morandi' : 'dark');
     syncTopThemeBtn();
@@ -1336,8 +1358,11 @@ function boot() {
   };
 
   setView('today');
-  connect();
-  void startNativePush().then((ok) => { nativePush = ok; });
+  if (isLocal()) startLocal(onRealtime);
+  else {
+    connect();
+    void startNativePush().then((ok) => { nativePush = ok; });
+  }
   void refresh();
 
   // 后台交给原生常驻服务，前台连接在页面隐藏时让出；没有原生服务时保持连接
@@ -1345,7 +1370,7 @@ function boot() {
     if (document.hidden) {
       if (nativePush) { rt?.close(); rt = null; }
     } else {
-      if (!rt) connect();
+      if (!isLocal() && !rt) connect();
       void refresh();
       if (proximityTimer === null) tick();
     }
@@ -1378,7 +1403,9 @@ document.addEventListener('click', (ev) => {
 (async () => {
   applyTheme(loadTheme());
   platform = await getPlatform();
+  if (!await prepareMode(app, true, toast)) return;
   initUpdater(platform, toast);
+  if (isLocal()) { boot(); return; }
   const cfg = loadConfig();
   if (!cfg.token) {
     try {

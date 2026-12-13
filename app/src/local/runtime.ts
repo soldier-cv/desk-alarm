@@ -1,0 +1,128 @@
+import { decodeBackup, encodeBackup } from './backup';
+import { invoke } from '@tauri-apps/api/core';
+import type { ServerMessage } from '../../../shared/types';
+import { alarmPlan, nextCheck, tick } from './engine';
+import { empty, mutate, query, validated, type State } from './model';
+
+export const MODE_KEY = 'deskalarm.mode';
+export function isLocal() {
+  return typeof localStorage !== 'undefined' && localStorage.getItem(MODE_KEY) === 'local';
+}
+let state: State;
+let mobile = false;
+let report: (s: string) => void = console.warn;
+let tail: Promise<unknown> = Promise.resolve();
+let stopped = false;
+let dirtyPlan = false;
+function serialize<T>(op: () => Promise<T>) {
+  if (stopped) return Promise.reject<T>(new Error('正在切换模式'));
+  const next = tail.then(op);
+  tail = next.catch(() => {});
+  return next;
+}
+export function resumeLocal() {
+  stopped = false;
+}
+export async function stopLocal() {
+  stopped = true;
+  await tail;
+}
+export async function loadLocal(android: boolean, error: (s: string) => void) {
+  const raw = await invoke('local_load');
+  state = raw === null ? empty() : validated(raw);
+  mobile = android;
+  report = error;
+  dirtyPlan = android;
+  return state.meta.settings;
+}
+async function updatePlan() {
+  if (!mobile || !dirtyPlan) return;
+  try {
+    await invoke('plugin:push|schedule', {
+      plan: JSON.stringify(alarmPlan(state, Date.now())),
+      silent: state.meta.settings.sound === 'none',
+      quietStart: state.meta.settings.quietStartMin,
+      quietEnd: state.meta.settings.quietEndMin,
+    });
+    dirtyPlan = false;
+  } catch {
+    report('系统闹钟设置失败，将重试。请检查通知与闹钟权限');
+  }
+}
+async function commit(next: State) {
+  await invoke('local_save', { state: next });
+  state = { ...next, revision: next.revision + 1 };
+  dirtyPlan = mobile;
+  await updatePlan();
+}
+export async function localRequest<T>(path: string, init: RequestInit): Promise<T> {
+  const method = init.method ?? 'GET';
+  if (method === 'GET') {
+    await tail;
+    return structuredClone(query(state, path, Date.now())) as T;
+  }
+  return serialize(async () => {
+    const draft = structuredClone(state);
+    const result = mutate(draft, path, method, init.body ? JSON.parse(String(init.body)) : null, Date.now());
+    await commit(draft);
+    return structuredClone(result) as T;
+  });
+}
+export function startLocal(deliver: (m: ServerMessage) => void) {
+  let running = false,
+    resume = true,
+    last = Date.now(),
+    next = 0,
+    revision = -1;
+  function run() {
+    if (stopped || running || (mobile && document.hidden)) return;
+    const at = Date.now();
+    if (!resume && !dirtyPlan && state.revision === revision && at >= last && at < next) return;
+    running = true;
+    void serialize(async () => {
+      const now = Date.now();
+      const draft = structuredClone(state);
+      const result = tick(draft, now, resume || now - last > 65000);
+      if (result.changed) await commit(draft);
+      else await updatePlan();
+      next = nextCheck(state, now);
+      revision = state.revision;
+      last = now;
+      resume = false;
+      result.messages.forEach(deliver);
+    })
+      .catch((e) => report(`本地提醒检查失败：${String(e)}`))
+      .finally(() => {
+        running = false;
+      });
+  }
+  if (mobile)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        resume = true;
+        dirtyPlan = true;
+        run();
+      }
+    });
+  run();
+  window.setInterval(run, 1000);
+}
+export async function backup() {
+  await tail;
+  return (
+    (await invoke<string | null>('local_backup', {
+      data: encodeBackup(state),
+    })) !== null
+  );
+}
+export async function restore(confirm: (count: number, version: number) => Promise<boolean>) {
+  const raw = await invoke<string | null>('local_backup', { data: null });
+  if (raw === null) return;
+  const { state: next, version } = decodeBackup(raw);
+  if (!(await confirm(next.pursuits.length, version))) return;
+  await serialize(async () => {
+    next.revision = state.revision;
+    await commit(next);
+  });
+  location.reload();
+}

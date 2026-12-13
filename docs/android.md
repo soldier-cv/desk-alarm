@@ -1,5 +1,7 @@
 # Android 端
 
+> 本地模式使用 `LocalAlarmReceiver` 接收 `AlarmManager` 唤醒，不启动在线保活服务。主界面保存变更和回到前台时更新原生计划，Android 锁屏时由原生层通知，回到前台补齐跟进与周期状态。以下 WebSocket 和在线设备机制限连接服务端时使用。详见 [本地模式](local-mode.md)。
+
 Android 端的 Rust 源码和 Windows 端共用，协议、解析、提醒逻辑（`api.ts` / `alarm.ts` / `theme.ts` / `tokens.css` / `widgets.ts`）也共用；但**界面是独立的一套**：桌面布局在窄屏上会被挤烂，所以 Android 走 `mobile.html` + `src/ui/mobile.ts` + `styles-mobile.css`，遵循 Material Design 3 移动端范式：顶部应用栏（含连接切换与主题快切）+ 底部五页签导航栏（今日 / 计划 / 待办 / 看板 / 设置，带药丸选中指示器与计数角标）+ 全局右下角 FAB 唤起「随手记」Modal Bottom Sheet。默认首屏直达「今日」，详情页支持直接编辑标题与截止时间，强提醒采用全屏模态并将操作区下沉至底部拇指热区。`tauri.android.conf.json` 让 Android 只建 `main` 一个窗口并指向 `mobile.html`——若沿用桌面的三个窗口配置，capture 小窗会盖在最上面，表现为「打开就是空白随手记页」。
 
 Android 端的差异：

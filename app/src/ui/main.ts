@@ -1,3 +1,5 @@
+import { isLocal, startLocal } from '../local/runtime';
+import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
  * 桌面端「今日推进」工作台（M3 Navigation Drawer/Rail + 自适应 List-Detail）。
  * 服务端是唯一计时与策略权威，客户端负责低摩擦展示与跟进意图回传。
@@ -223,7 +225,7 @@ const control = new FollowupController({
   },
   onStop: (p, reason) => {
     if (dropTakeoverItem(p.id)) showTakeover();
-    if (reason === 'elsewhere' && Date.now() - (localHandled.get(p.id) ?? 0) > 3000) {
+    if (!isLocal() && reason === 'elsewhere' && Date.now() - (localHandled.get(p.id) ?? 0) > 3000) {
       flash('这条已在别的设备上处理掉了');
     }
     void refresh();
@@ -242,6 +244,7 @@ function renderLogin() {
       <div class="mark"><i></i></div>
       <h1>DeskAlarm</h1>
       <p>用账号连接你的服务端。每台设备用自己的身份登录，推进项按用户隔离。</p>
+      ${switchButton()}
       <form id="form">
         <div>
           <label for="base">服务端地址</label>
@@ -272,6 +275,7 @@ function renderLogin() {
     </div>
   </div>`;
 
+  wireMode(document, flash);
   const err = $<HTMLDivElement>('#err');
   const go = $<HTMLButtonElement>('#go');
   const user = $<HTMLInputElement>('#user');
@@ -332,6 +336,7 @@ function renderSetup() {
       <div class="mark"><i></i></div>
       <h1>初始化管理员</h1>
       <p>这个服务端还没有管理员。创建第一个账号后即可登录使用，此入口只会显示一次。</p>
+      ${switchButton()}
       <form id="form">
         <div>
           <label for="base">服务端地址</label>
@@ -359,6 +364,7 @@ function renderSetup() {
     </div>
   </div>`;
 
+  wireMode(document, flash);
   const err = $<HTMLDivElement>('#err');
   const go = $<HTMLButtonElement>('#go');
   const base = $<HTMLInputElement>('#base');
@@ -432,6 +438,7 @@ function toggleTheme() {
 
 function renderShell() {
   const u = loadConfig().user;
+  const userName = u?.username ?? (isLocal() ? '本地使用' : '?');
   document.body.innerHTML = `
   <div class="app${state.rail ? ' rail' : ''}" id="app-shell">
     <aside class="sidebar">
@@ -454,8 +461,8 @@ function renderShell() {
         </button>` : ''}
         <div class="sb-user-row">
           <div class="sb-user-id" id="btn-user" title="当前用户设置">
-            <div class="sb-avatar">${esc((u?.username ?? '?').slice(0, 1).toUpperCase())}</div>
-            <span class="sb-user-name" title="${esc(u?.username ?? '?')}">${esc(u?.username ?? '?')}</span>
+            <div class="sb-avatar">${esc(userName.slice(0, 1).toUpperCase())}</div>
+            <span class="sb-user-name" title="${esc(userName)}">${esc(userName)}</span>
           </div>
           <div class="sb-tools">
             <button type="button" class="sb-tool-btn" id="btn-theme" title="切换配色"></button>
@@ -514,7 +521,8 @@ function renderShell() {
   $<HTMLButtonElement>('#btn-brand')!.onclick = () => openAbout();
   renderThemeButton();
   $<HTMLButtonElement>('#btn-theme')!.onclick = () => toggleTheme();
-  $<HTMLButtonElement>('#btn-logout')!.onclick = async () => {
+  if (isLocal()) document.getElementById('btn-logout')!.remove();
+  else $<HTMLButtonElement>('#btn-logout')!.onclick = async () => {
     const ok = await openConfirmDialog({
       title: '退出当前账号？',
       detail: '退出后将停止本机实时提醒，下次启动需要重新登录。',
@@ -723,7 +731,7 @@ function renderSidebar() {
         <span class="nav-txt">${label}</span>
         ${n ? `<span class="count${alert ? ' alert' : ''}">${n}</span>` : ''}
       </button>`).join('')}
-    <div class="nav-sep"></div>
+    ${isLocal() ? '' : `<div class="nav-sep"></div>
     <div class="nav-head">协同与设备</div>
     <button type="button" class="nav ${state.view === 'tokens' ? 'on' : ''}" data-view="tokens" title="Agent 令牌">
       <span class="nav-ico">${ICO.token(19)}</span>
@@ -736,7 +744,7 @@ function renderSidebar() {
           <span class="dev-name">${esc(d.name)}</span>
           <span class="dev-st">${d.online ? '在线' : '离线'}</span>
         </div>`).join('') || '<div class="nav-note">暂无在线设备</div>'}
-    </div>`;
+    </div>`}`;
 
   document.getElementById('nav-dashboard')?.classList.toggle('on', state.view === 'dashboard');
 }
@@ -1170,6 +1178,7 @@ function renderSettingsView(box: HTMLElement) {
     </section>` : '';
   box.innerHTML = `
   <div class="settings">
+    ${modeCard()}
     ${userCard}
     <section class="set-card">
       <h2>常规与外观</h2>
@@ -1194,7 +1203,7 @@ function renderSettingsView(box: HTMLElement) {
     </section>
 
     <section class="set-card" id="set-pace">
-      <h2>推进节奏（所有设备同步生效）</h2>
+      <h2>推进节奏${isLocal() ? '（仅本机）' : '（所有设备同步生效）'}</h2>
       <div class="set-grid">
         <label>逾期多少天自动归档<input class="input" id="set-archive-days" type="number" min="1" value="${s.archiveAfterDays}"></label>
         <label>每日聚焦时刻<button type="button" class="input trigger" id="set-focus-at" data-v="${hhmmOfMin(s.focusAtMin)}"><span class="trigger-label mono">${hhmmOfMin(s.focusAtMin)}</span><span class="trigger-arrow">${ICO.clock(15)}</span></button></label>
@@ -1265,7 +1274,12 @@ function renderSettingsView(box: HTMLElement) {
       });
     };
   }
-  $<HTMLButtonElement>('#set-server').onclick = () => openServerPanel();
+  wireMode(box, flash);
+  if (isLocal()) {
+    box.querySelector('#set-server')?.closest('.set-row')?.remove();
+    box.querySelector('#set-auto-update')?.closest('.set-row')?.setAttribute('style','display:none');
+    box.querySelector('#set-devices')?.remove();
+  } else $<HTMLButtonElement>('#set-server').onclick = () => openServerPanel();
   $<HTMLButtonElement>('#set-close').onclick = (ev) => {
     openDropdown(ev.currentTarget as HTMLElement, [
       { value: 'tray', label: '隐藏到托盘' }, { value: 'quit', label: '退出程序' },
@@ -1364,7 +1378,7 @@ async function saveSettingsForm() {
   try {
     const r = await api.patchSettings(patch);
     saveConfig({ settings: r.settings });
-    msg.textContent = '已保存，所有设备同步生效';
+    msg.textContent = isLocal() ? '已保存到本机' : '已保存，所有设备同步生效';
   } catch (e) { msg.textContent = msgOf(e); }
 }
 
@@ -1788,7 +1802,7 @@ function askLater(id: string) {
 
 async function runFollowup(id: string, action: FollowupAction, extra: Record<string, unknown> = {}) {
   if (id.startsWith('test-')) {
-    control.acknowledge(action);
+    if (control.current?.id === id) control.acknowledge(action);
     if (dropTakeoverItem(id)) showTakeover();
     flash('测试提醒已处理（不会改你的数据）');
     return;
@@ -1822,7 +1836,7 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
     localHandled.set(id, Date.now());
     await api.followup(id, body);
     noteFollowup(id, action);
-    control.acknowledge(action);
+    if (control.current?.id === id) control.acknowledge(action);
     if (dropTakeoverItem(id)) showTakeover();
     void refresh();
   } catch (e) {
@@ -2023,7 +2037,7 @@ function flashConflict(err: unknown, pursuitId: string) {
   if (err instanceof ApiError && err.status === 409) {
     flash('这条刚在别的设备上改过，已刷新为最新内容');
   } else {
-    flash('保存失败，请检查服务端连接');
+    flash(isLocal() ? '保存失败，请检查输入或本机存储' : '保存失败，请检查服务端连接');
   }
   void refresh().then(() => { state.selected = pursuitId; });
 }
@@ -2074,6 +2088,7 @@ function openServerPanel() {
       <div class="panel-head"><b>服务端与本机设备</b><div class="sp"></div>
         <button type="button" class="btn icon-only sm" id="sp-close" aria-label="关闭">${ICO.close(16)}</button></div>
       <form class="panel-body">
+        ${switchButton()}
         <label class="fld"><span>服务端地址</span>
           <input class="input" id="sp-url" spellcheck="false" autocomplete="off" value="${esc(cfg.baseUrl)}"></label>
         <div class="login-row">
@@ -2094,6 +2109,7 @@ function openServerPanel() {
   document.body.appendChild(host);
 
   const close = () => host.remove();
+  wireMode(host, flash);
   const q = <T extends HTMLElement>(sel: string) => host.querySelector<T>(sel)!;
   const hint = q<HTMLSpanElement>('#sp-hint');
   const err = q<HTMLDivElement>('#sp-err');
@@ -2191,12 +2207,16 @@ function boot() {
     if (isDesktop()) void native('set_close_behavior', { behavior: closeBehavior() });
     void native('log_event', { level: 'info', message: '客户端启动' });
   }
-  rt = new Realtime(onRealtime, setLink);
-  rt.connect();
+  if (isLocal()) {
+    setLink('open');
+    startLocal(onRealtime);
+  } else {
+    rt = new Realtime(onRealtime, setLink);
+    rt.connect();
+    void loadDevices();
+    if (!loadConfig().device) window.setInterval(() => void refresh(), 10_000);
+  }
   void refresh();
-  void loadDevices();
-
-  if (!loadConfig().device) window.setInterval(() => void refresh(), 10_000);
 
   renderUpdateBadge();
   tickUrgency();
@@ -2297,7 +2317,9 @@ onUnauthorized(() => { rt?.close(); location.reload(); });
 
 (async () => {
   platform = await getPlatform();
+  if (!await prepareMode(document.body, false, flash)) return;
   initUpdater(platform, flash);
+  if (isLocal()) { boot(); return; }
   const cfg = loadConfig();
   if (!cfg.token && !cfg.baseUrl) { renderSetup(); return; }
   try {

@@ -104,6 +104,7 @@ class DeskAlarmKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildRunningNotification())
+        if (LocalAlarms.enabled(this)) { stopSelf(); return START_NOT_STICKY }
         when (intent?.action) {
             ACTION_WAKE -> onPlanWake()
             ACTION_QUIET_START -> if (inQuiet()) enterQuiet()
@@ -320,7 +321,7 @@ class DeskAlarmKeepAliveService : Service() {
     /* ------------------------------------------------------------- 连接 */
 
     private fun connect(): Boolean {
-        if (!running) return false
+        if (!running || LocalAlarms.enabled(this)) return false
         val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val base = sp.getString(KEY_BASE, null) ?: return false
         val token = sp.getString(KEY_TOKEN, null) ?: return false

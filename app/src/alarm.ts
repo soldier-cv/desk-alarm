@@ -1,7 +1,3 @@
-/**
- * 跟进控制器。强弱二值：弱提醒发通知、强提醒弹接管窗。
- * 逾期复催节奏统一由服务端权威驱动，客户端不再维护易断的内存定时器。
- */
 import {
   inQuietHours, loadConfig, strengthOfLevel,
   type FollowupAction, type NudgeChannel, type NudgeLevel, type Pursuit,
@@ -35,7 +31,7 @@ export class FollowupController {
     return this.active !== null;
   }
 
-  /** 收到服务端 nudge。允许同一条逾期复催再次提醒，静音时段自动跳过 */
+  // 同一事项在后续复催档可以再次提醒。
   fire(pursuit: Pursuit, level: NudgeLevel, reason: string, channel: NudgeChannel = 'in_app'): boolean {
     if (inQuietHours(loadConfig().settings)) return false;
     const same = this.active?.pursuit.id === pursuit.id;

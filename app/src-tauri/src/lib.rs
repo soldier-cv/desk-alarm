@@ -1,4 +1,5 @@
 mod commands;
+mod local;
 mod logging;
 mod update;
 mod windows;
@@ -6,9 +7,8 @@ mod windows;
 #[cfg(desktop)]
 mod tray;
 
-use tauri::Manager;
 #[cfg(desktop)]
-use tauri::Listener;
+use tauri::{Listener, Manager};
 #[cfg(desktop)]
 use tauri_plugin_autostart::MacosLauncher;
 #[cfg(desktop)]
@@ -26,7 +26,9 @@ fn started_minimized() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init());
 
     // 桌面专属插件在移动端要么没实现要么行为不对，用 cfg 隔开
     #[cfg(desktop)]
@@ -137,6 +139,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            local::local_load,
+            local::local_save,
+            local::local_backup,
             commands::show_main,
             commands::hide_main,
             commands::toggle_main,

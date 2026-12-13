@@ -1,14 +1,15 @@
 import {
   actionsFor, defaultDueMs, levelForStrength, startAtOf,
   type FollowupRequest, type FocusResult, type Importance, type Pursuit, type PursuitStatus,
-  type ReminderStrength, type StartLead,
+  type StartLead,
 } from '../../shared/types.js';
 import { now, toDt, tx } from './db.js';
 import { hub } from './hub.js';
 import { log } from './log.js';
 import {
+  byDue, channelFor, followupDue, weeklyPlan, mondayOf, nudgeFor, expired,
   focusReason, inQuietHours, nextOccurrence, overdueDurationText,
-  overdueReason, suggestNextStep, WEAK_DIGEST_INTERVAL_MS,
+  suggestNextStep, WEAK_DIGEST_INTERVAL_MS,
 } from './policy.js';
 import { ackPendingForPursuit, createNudge } from './repo/nudges.js';
 import { insertFollowup } from './repo/followups.js';
@@ -18,37 +19,9 @@ import {
 import { claimWeeklyPlan, getSettings } from './repo/settings.js';
 import { completeAllSteps, insertSteps, replaceSteps } from './repo/steps.js';
 
-const DAY = 24 * 60 * 60 * 1000;
-
 export const engineStats = { active: 0, stalled: 0 };
 const lastWeakDigestBucket = new Map<string, number>();
 const lastWeeklyPlan = new Map<string, number>();
-
-function byDue(a: Pursuit, b: Pursuit): number {
-  if (a.dueAt === null) return b.dueAt === null ? 0 : 1;
-  if (b.dueAt === null) return -1;
-  return a.dueAt - b.dueAt
-    || a.importanceSort - b.importanceSort
-    || a.createdAt - b.createdAt;
-}
-
-function channelFor(strength: ReminderStrength): 'notification' | 'takeover' {
-  return strength === 'strong' ? 'takeover' : 'notification';
-}
-
-/** 拆小/延期后的新节点：用户给的时间优先，否则按强弱默认值，已有更近的截止时间保留 */
-function nextDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requested: number): number {
-  if (Number.isFinite(requested)) return requested;
-  const fallback = defaultDueMs(strength, nowMs);
-  return p.dueAt !== null && p.dueAt > nowMs ? Math.min(p.dueAt, fallback) : fallback;
-}
-
-function followupDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requested: number): number {
-  if (p.recurrence && !Number.isFinite(requested)) {
-    return nextOccurrence(Math.max(p.dueAt ?? nowMs, nowMs), p.recurrence) ?? nextDue(p, strength, nowMs, requested);
-  }
-  return nextDue(p, strength, nowMs, requested);
-}
 
 export async function buildFocus(userId: string): Promise<FocusResult> {
   const serverTs = now();
@@ -96,7 +69,7 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
     const level = levelForStrength(strength);
     const overdueMs = nowMs - p.dueAt;
 
-    if (overdueMs >= settings.archiveAfterDays * DAY) {
+    if (expired(p.dueAt, nowMs, settings)) {
       await tx(async (q) => {
         await insertFollowup(q, p.id, userId, level, 'archive', `截止已过 ${settings.archiveAfterDays} 天，自动归档`);
         await ackPendingForPursuit(q, p.id, 'archive');
@@ -109,11 +82,7 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
     if (quiet) continue;
 
     const deviceId = p.deviceIds.find((id) => hub.isOnline(id)) ?? null;
-    const { slot, reason } = overdueReason(strength, p.dueAt, nowMs);
-    const prefix = strength === 'strong' ? 'strong' : 'weak';
-    const fireKey = slot === 0
-      ? `${prefix}-due-${p.dueAt}`
-      : `${prefix}-due-${p.dueAt}-r${slot}`;
+    const { fireKey, reason } = nudgeFor(strength, p.dueAt, nowMs);
     await createNudge(userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
     if (strength === 'weak' && overdueMs >= WEAK_DIGEST_INTERVAL_MS) digestCandidates.push(p);
 
@@ -139,38 +108,13 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
   }
 
   if (!quiet && hub.hasOnline(userId)) {
-    const d = new Date(nowMs);
-    const monday = new Date(d);
-    monday.setHours(0, 0, 0, 0);
-    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    const weekKey = monday.getTime();
+    const weekKey = mondayOf(nowMs);
     if (nowMs >= weekKey + settings.focusAtMin * 60_000 && lastWeeklyPlan.get(userId) !== weekKey) {
       const all = await listPursuits(userId);
-      const end = nowMs + 7 * DAY;
-      const open = all.filter((p) => p.status !== 'done' && p.status !== 'archived');
-      const next7d = open.filter((p) => p.dueAt !== null && p.dueAt >= nowMs && p.dueAt <= end).length;
-      const undated = open.filter((p) => p.dueAt === null).length;
-      if ((next7d > 0 || undated > 0) && await claimWeeklyPlan(userId, weekKey)) {
+      const plan = weeklyPlan(all, nowMs);
+      if (plan && await claimWeeklyPlan(userId, weekKey)) {
         lastWeeklyPlan.set(userId, weekKey);
-        const projects = new Map<string, { name: string; nextDueAt: number | null; done: number; total: number }>();
-        for (const p of all) {
-          const name = p.project?.trim();
-          if (!name) continue;
-          const row = projects.get(name) ?? { name, nextDueAt: null, done: 0, total: 0 };
-          row.total++;
-          if (p.status === 'done') row.done++;
-          if (p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt > nowMs) {
-            row.nextDueAt = row.nextDueAt === null ? p.dueAt : Math.min(row.nextDueAt, p.dueAt);
-          }
-          projects.set(name, row);
-        }
-        hub.broadcastToUser(userId, {
-          t: 'pursuit.weekly_plan',
-          next7d,
-          undated,
-          projects: [...projects.values()].sort((a, b) => (a.nextDueAt ?? Infinity) - (b.nextDueAt ?? Infinity)),
-          serverTs: nowMs,
-        });
+        hub.broadcastToUser(userId, plan);
       }
     }
   }

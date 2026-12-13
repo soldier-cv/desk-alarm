@@ -1,7 +1,5 @@
-/**
- * 客户端与服务端的通信层。HTTP 负责增删改，WS 只送触发与跨端广播。
- * 领域操作全部走服务端引擎，本地不判断「该不该响」。
- */
+import { isLocal, localRequest } from './local/runtime';
+import { Conflict } from './local/model';
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AddStepRequest, AgentScope, AgentToken, CreatePursuitRequest, Device, Followup,
@@ -231,7 +229,7 @@ export const DEFAULT_CONFIG: Config = {
 
 export function loadConfig(): Config {
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(isLocal() ? 'deskalarm.local.preferences' : LS_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw) as Partial<Config>;
     const s: Partial<Settings> = parsed.settings ?? {};
@@ -247,7 +245,7 @@ export function loadConfig(): Config {
 
 export function saveConfig(c: Partial<Config>): Config {
   const next = { ...loadConfig(), ...c };
-  localStorage.setItem(LS_KEY, JSON.stringify(next));
+  localStorage.setItem(isLocal() ? 'deskalarm.local.preferences' : LS_KEY, JSON.stringify(next));
   if (c.serverSkewMs !== undefined) skewCache = c.serverSkewMs;
   return next;
 }
@@ -275,6 +273,7 @@ export function switchServer(baseUrl: string) {
 }
 
 export async function probeServer(baseUrl: string): Promise<{ ok: boolean; reason: string; skewMs: number }> {
+  if (isLocal()) return { ok: false, reason: '本地模式不连接服务端', skewMs: 0 };
   const norm = normalizeBaseUrl(baseUrl);
   if (!norm) return { ok: false, reason: '地址格式不对，需要 http:// 或 https:// 开头', skewMs: 0 };
   // AbortSignal.timeout 在旧安卓 WebView 上没有，手动建 controller 才不会误报「连不上」
@@ -308,6 +307,7 @@ export function onUnauthorized(fn: UnauthorizedHandler) { unauthorizedHandler = 
 function resetUnauthorized() { unauthorizedFired = false; }
 
 export function serverNow(): number {
+  if (isLocal()) return Date.now();
   if (skewCache === null) skewCache = loadConfig().serverSkewMs;
   return Date.now() + skewCache;
 }
@@ -322,6 +322,13 @@ export class ApiError extends Error {
 
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   const cfg = loadConfig();
+  if (isLocal()) {
+    try { return await localRequest<T>(path, init); }
+    catch (e) {
+      if (e instanceof Conflict) throw new ApiError(409, 'VERSION_CONFLICT', e.message, e.current);
+      throw e;
+    }
+  }
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   if (cfg.token) headers.authorization = `Bearer ${cfg.token}`;

@@ -1,3 +1,4 @@
+import { isLocal } from './local/runtime';
 /**
  * 关于 / 更新面板。更新渠道是写死在客户端里的公开发布地址，
  * 跟用户自搭服务端的登录态无关，所以登录页也能检查、下载、安装。
@@ -89,9 +90,10 @@ export function updateBadge() {
 }
 
 export function autoUpdateEnabled(): boolean {
-  return localStorage.getItem(AUTO_UPDATE_KEY) === 'on';
+  return !isLocal() && localStorage.getItem(AUTO_UPDATE_KEY) === 'on';
 }
 export function setAutoUpdate(on: boolean): void {
+  if (isLocal()) return;
   localStorage.setItem(AUTO_UPDATE_KEY, on ? 'on' : 'off');
   syncAutoTimer();
   if (on) void checkUpdate();

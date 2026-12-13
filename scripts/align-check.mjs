@@ -12,7 +12,7 @@ const src = {
   pursuits: read('server/src/repo/pursuits.ts'),
   nudges: read('server/src/repo/nudges.ts'),
   drive: read('server/src/drive.ts'),
-  policy: read('server/src/policy.ts'),
+  policy: read('shared/policy.ts'),
   scheduler: read('server/src/scheduler.ts'),
   db: read('server/src/db.ts'),
   tools: read('server/src/mcp/tools.ts'),
@@ -36,6 +36,16 @@ const ok = (rule, cond, detail = '') => {
 
 console.log('提醒模型对齐自检\n');
 
+console.log('本地模式');
+const build = read('app/src-tauri/build.rs');
+const plugin = read('app/src-tauri/gen/android/app/src/main/java/io/github/soldier_cv/deskalarm/PushPlugin.kt');
+for (const file of ['app/src/local/ui.ts', 'app/src/local/runtime.ts', 'app/src/ui/mobile.ts']) {
+  const calls = new Set([...read(file).matchAll(/plugin:push\|(\w+)/g)].map(m => m[1]));
+  for (const command of calls) {
+    const name = command.replace(/_(.)/g, (_, ch) => ch.toUpperCase());
+    ok(`安卓推送 ${command} 已登记且有对应实现`, build.includes(`"${command}"`) && plugin.includes(`fun ${name}(`));
+  }
+}
 console.log('数据库隔离');
 ok('表不写死 public. 前缀', !/\bpublic\s*\./i.test(src.sql));
 ok('search_path 指向自己的 schema', /search_path=\$\{env\.PGSCHEMA\}/.test(src.db));
@@ -56,7 +66,7 @@ console.log('\n推进引擎');
 ok('有 drive.tick 主循环', /export async function driveTick/.test(src.drive));
 ok('有聚焦/情境/到点/跟进四段', /buildFocus/.test(src.drive) && /timeWindow/.test(src.drive) &&
   /dueAt > nowMs\) continue/.test(src.drive) && /followUp/.test(src.drive));
-ok('按截止时间排序', /sort\(byDue\)/.test(src.drive) && /function byDue/.test(src.drive));
+ok('按截止时间排序', /sort\(byDue\)/.test(src.drive) && /function byDue/.test(src.policy));
 ok('强弱只有两档', /NudgeLevel = 2 \| 4/.test(src.types) && !/NudgeLevel = 1 \| 2 \| 3/.test(src.types));
 ok('强弱是记录的一等字段，不用星标/关键词', /strength: ReminderStrength/.test(src.types) && /p\.strength/.test(src.drive) && /data-strength/.test(read('app/src/ui/capture.ts')));
 ok('没填截止时间按强弱给默认值', /defaultDueMs/.test(src.types) && /defaultDueMs/.test(src.pursuits));
@@ -80,7 +90,7 @@ console.log('\n打扰账本 = 投递 outbox');
 ok('nudges 表是唯一 outbox', /CREATE TABLE IF NOT EXISTS nudges/.test(src.sql) && !/CREATE TABLE IF NOT EXISTS deliveries/.test(src.sql));
 ok('有 markDelivered', /markDelivered/.test(src.nudges));
 ok('轮转器独立于 tick', /rotate/.test(src.scheduler));
-ok('fire_key 去重', /fire_key/.test(src.sql) && /createNudge\(/.test(src.drive) && /due-\$\{p\.dueAt\}/.test(src.drive));
+ok('fire_key 去重', /fire_key/.test(src.sql) && /createNudge\(/.test(src.drive) && /nudgeFor\(/.test(src.drive) && /due-\$\{dueAt\}/.test(src.policy));
 ok('无在线设备时保持 pending 等补发', /hasOnline/.test(src.scheduler) && /markFailed\(n\.id, '设备不在线'\)/.test(src.scheduler));
 ok('失败记 last_error 不抛异常', /last_error/.test(src.sql) && /markFailed/.test(src.scheduler));
 
@@ -104,7 +114,7 @@ console.log('\n重复规则');
 ok('五种频率（无 interval/workdays，新增 quarterly）',
   /freq: 'daily' \| 'weekly' \| 'monthly' \| 'quarterly' \| 'yearly'/.test(src.types));
 ok('月末钳位', /setDayClamped|lastDay|Math\.min\(.*getDate/.test(src.policy));
-ok('按截止时间排序、逾期在前', /sort\(byDue\)/.test(src.drive) && /function byDue/.test(src.drive));
+ok('按截止时间排序、逾期在前', /sort\(byDue\)/.test(src.drive) && /function byDue/.test(src.policy));
 
 console.log('\n客户端今日推进');
 ok('待办/今日待办分视图', /'todo'/.test(src.api) && /'today'/.test(src.api) && /今日待办/.test(src.main));
@@ -114,7 +124,7 @@ ok('临近梯度四档可见', /u-soon/.test(src.styles) && /u-close/.test(src.s
 ok('看板带累计完成数', /completedTotal/.test(src.types) && /completedTotal/.test(src.stats));
 ok('跟进动作按钮', /完成|延期|拆小|归档/.test(src.main));
 ok('强弱驱动表现', /strengthOfLevel/.test(src.alarm) && /onNotify/.test(src.alarm) && /onTakeover/.test(src.alarm));
-ok('强提醒逾期衰减复催（15m/1h/每2h）', /strongRenudgeSlot/.test(src.policy) && /overdueReason/.test(src.policy) && /overdueReason/.test(src.drive));
+ok('强提醒逾期衰减复催（15m/1h/每2h）', /strongRenudgeSlot/.test(src.policy) && /overdueReason/.test(src.policy) && /nudgeFor\(/.test(src.drive));
 ok('弱提醒 +30m 单条与 3h 汇总', /weakSingleSlot/.test(src.policy) && /WEAK_DIGEST_INTERVAL_MS/.test(src.policy) && /pursuit\.overdue_digest/.test(src.drive));
 ok('上线 welcome.overdue 补弹', /overdue/.test(read('server/src/routes/stream.ts')) && /msg\.overdue/.test(src.main) && /msg\.overdue/.test(read('app/src/ui/mobile.ts')));
 ok('跟进后清理 pending nudge', /ackPendingForPursuit/.test(src.drive) && /pursuit\.status !== 'active'/.test(src.scheduler));
@@ -184,7 +194,7 @@ ok('更新入口移到左上品牌位', /id="btn-brand"/.test(src.main) && /id="
 ok('设置页顶部显示当前用户信息', /set-user-card/.test(src.main) && /su-avatar/.test(src.styles));
 ok('头像进入当前用户设置', /id="btn-user"/.test(src.main) && /#btn-user'\)\.onclick = \(\) => setView\('settings'\)/.test(src.main));
 ok('侧栏底部只留配色与退出', /sb-tools[\s\S]{0,300}id="btn-theme"[\s\S]{0,300}id="btn-logout"/.test(src.main) && !/id="btn-update"/.test(src.main));
-ok('中文时段词能解析', /上午\|中午\|下午\|晚上\|凌晨/.test(src.api));
+ok('中文时段词能解析', /applyPeriod\(/.test(src.api) && ['上午','中午','下午','晚上','凌晨'].every(word => read('app/src/time-period.ts').includes(word)));
 
 console.log('\n暗色主题可读性');
 ok('输入框用 --line-input（不是 --line）', /\.input \{[\s\S]{0,200}?--line-input/.test(src.styles));

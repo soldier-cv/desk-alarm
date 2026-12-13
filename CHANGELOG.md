@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.6.0] - 2026-12-13
+
+### Added
+- Windows 与 Android 可选择「本地使用」，SQLite 保存事项、步骤、跟进、提醒记录和设置，支持 JSON v1 导出和确认后覆盖导入，兼容测试版备份，拒绝未知版本。首次安装推荐本地使用，已连接服务端的用户保留原配置。
+- 本地提醒复用在线版的强弱复催、静音、周期、归档及周计划规则。桌面支持托盘运行和启动补发，Android 通过系统闹钟在锁屏时通知。
+
 ### Changed
 - `PGPASSWORD` 改为必填：服务端没填直接拒绝启动；compose 去掉 `deskalarm` 弱口令兜底（`${PGPASSWORD:?}`）；`.env.example` 留空并给生成命令 `openssl rand -base64 24`。
 - 按技能包 dev-commons `config-placement.md` 复核 env：删除未使用的 `DB_PATH`（SQLite 已弃用，代码不再读取）；`.env.example` 补齐 `REGISTRY_HOST` / `IMAGE_TAG` / `CORS_ORIGINS` 等可选项，并注明本机 MCP 变量、调度参数只供冒烟测试覆盖、`PGPASSWORD` 生产必须显式填写。

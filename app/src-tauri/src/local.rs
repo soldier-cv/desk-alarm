@@ -1,0 +1,146 @@
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::io::Write;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::{FsExt, OpenOptions};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const TABLES: [&str; 4] = ["pursuits", "steps", "followups", "nudges"];
+
+fn open(app: &AppHandle) -> Result<Connection> {
+    let dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let db = Connection::open(dir.join("local.sqlite3"))?;
+    init(&db)?;
+    Ok(db)
+}
+fn init(db: &Connection) -> Result<()> {
+    match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        0 => db.execute_batch("BEGIN IMMEDIATE;
+          CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS pursuits(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS steps(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS followups(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS nudges(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+          PRAGMA user_version=1; COMMIT;")?,
+        1 => (),
+        _ => return Err("本地数据库版本过高，请升级客户端".into()),
+    }
+    Ok(())
+}
+fn load(db: &mut Connection) -> Result<Value> {
+    let tx = db.transaction()?;
+    let Some((revision, data)) = tx
+        .query_row("SELECT revision,data FROM settings WHERE id=1", [], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?
+    else {
+        return Ok(Value::Null);
+    };
+    let mut state = json!({"revision":revision,"meta":serde_json::from_str::<Value>(&data)?});
+    for table in TABLES {
+        let mut stmt = tx.prepare(&format!("SELECT data FROM {table} ORDER BY rowid"))?;
+        let mut rows = Vec::new();
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            rows.push(serde_json::from_str::<Value>(&row?)?);
+        }
+        state[table] = Value::Array(rows);
+    }
+    Ok(state)
+}
+fn save(db: &mut Connection, state: Value) -> Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let rev: i64 = tx
+        .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r.get(0))
+        .optional()?
+        .unwrap_or(0);
+    if state["revision"].as_i64() != Some(rev) {
+        return Err("本地数据已变更，请重新打开应用".into());
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO settings VALUES(1,?,?)",
+        params![rev + 1, state["meta"].to_string()],
+    )?;
+    for table in TABLES {
+        let rows = state[table].as_array().ok_or("本地数据格式错误")?;
+        // 只改动有变化的行，避免每次提醒重写全部历史。
+        tx.execute(&format!("DELETE FROM {table} WHERE id NOT IN (SELECT CAST(value->>'id' AS TEXT) FROM json_each(?))"), [state[table].to_string()])?;
+        let mut stmt = tx.prepare(&format!("INSERT INTO {table} VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE data<>excluded.data"))?;
+        for row in rows {
+            let id = match &row["id"] {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => return Err("缺少记录 ID".into()),
+            };
+            stmt.execute(params![id, row.to_string()])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn local_load(app: AppHandle) -> std::result::Result<Value, String> {
+    open(&app)
+        .and_then(|mut db| load(&mut db))
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn local_save(app: AppHandle, state: Value) -> std::result::Result<(), String> {
+    open(&app)
+        .and_then(|mut db| save(&mut db, state))
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn local_backup(
+    app: AppHandle,
+    data: Option<String>,
+) -> std::result::Result<Option<String>, String> {
+    let dialog = app.dialog().file().add_filter("DeskAlarm", &["json"]);
+    if let Some(text) = data {
+        let Some(path) = dialog
+            .set_file_name("deskalarm-backup.json")
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        app.fs()
+            .open(path, opts)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|e| e.to_string())?;
+        Ok(Some(String::new()))
+    } else {
+        let Some(path) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        app.fs()
+            .read_to_string(path)
+            .map(Some)
+            .map_err(|e| e.to_string())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn atomic_snapshot() {
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        assert!(load(&mut db).unwrap().is_null());
+        let mut s = json!({"revision":0,"meta":{},"pursuits":[{"id":"x"}],"steps":[],"followups":[{"id":1}],"nudges":[]});
+        save(&mut db, s.clone()).unwrap();
+        assert!(save(&mut db, s.clone()).is_err());
+        s["revision"] = json!(1);
+        let mut bad = s.clone();
+        bad["pursuits"] = json!([]);
+        bad["nudges"] = json!([{}]);
+        assert!(save(&mut db, bad).is_err());
+        assert_eq!(load(&mut db).unwrap(), s);
+        s["followups"] = json!([]);
+        save(&mut db, s).unwrap();
+        assert_eq!(load(&mut db).unwrap()["followups"], json!([]));
+    }
+}
