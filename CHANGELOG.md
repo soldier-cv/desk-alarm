@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.6.1] - 2026-12-13
+
 ### Fixed
 - Android 发版选包不再在缺少 `universal` 目录时退回首个 APK：验签与上传共用 `scripts/select-android-apk.sh`（仅匹配相对路径变体与 debug、核对声明 ABI 及 Rust 核心库 `libdeskalarm_lib.so`），缺变体、多候选或漏库时中止；上传前复核相同 SHA-256，并将 `scripts/select-android-apk-check.mjs` 接入 CI `checks`；发版创建 GitHub Release 与 `latest.json` 优先从 `CHANGELOG.md` 提取版本或 `[Unreleased]` 说明，避免 Release 缺少说明内容。
 - 本地模式加固：桌面端切换模式/导入覆盖前隐藏置顶 `takeover`/`capture` 窗防卡屏；SQLite 开启 WAL 与 `busy_timeout` 且放进 `spawn_blocking`、导入限制 16 MB 上限；Android 端修复 `PushPlugin.start` 先同步落盘凭据、`LocalAlarms.change` 先落盘并清理在线保活 3 个残留闹钟、`updatePlan` 失败指数退避、切回前台 65 秒防误重放、`alarmPlan` 强提醒预排上限与 `seen` 去重、以及本地 `PATCH` 行为对齐。
