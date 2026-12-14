@@ -2,6 +2,10 @@ import type { RecurrenceRule } from '../../../shared/types';
 
 export type Freq = RecurrenceRule['freq'] | 'none';
 
+export function completionLabel(rule: RecurrenceRule | null, fallback = '完成') {
+  return rule ? '完成并停止重复' : fallback;
+}
+
 export interface RuleFields {
   byWeekday: string;
   byMonthday: string;

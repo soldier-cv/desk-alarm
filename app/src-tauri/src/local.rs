@@ -122,7 +122,7 @@ pub async fn local_save(app: AppHandle, state: Value) -> std::result::Result<(),
 }
 fn check_backup_size(len: usize) -> std::result::Result<(), String> {
     if len > MAX_BACKUP_BYTES {
-        return Err("备份超过 16 MB，无法导入或导出，原数据未更改".into());
+        return Err("备份超过 16 MiB，无法导入或导出，原数据未更改".into());
     }
     Ok(())
 }

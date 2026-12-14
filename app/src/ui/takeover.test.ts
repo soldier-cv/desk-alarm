@@ -13,8 +13,8 @@ vi.mock('../widgets', () => ({ openStepsDialog, openDateTimePicker }));
 vi.mock('../theme', () => ({ applyTheme: vi.fn(), loadTheme: vi.fn() }));
 vi.mock('../api', () => ({ serverNow: () => Date.now(), hhmm: vi.fn(), dayLabel: vi.fn(), lateBy: vi.fn() }));
 
-function show(id: string, version: number) {
-  const items = [{ id, version, text: id, steps: [], deviceIds: [], dueAt: Date.now() }];
+function show(id: string, version: number, recurring = false) {
+  const items = [{ id, version, text: id, recurrence: recurring ? { freq: 'daily' } : null, steps: [], deviceIds: [], dueAt: Date.now() }];
   listeners.get('takeover:show')!({ payload: { items, index: 0 } });
 }
 
@@ -29,9 +29,10 @@ describe('桌面强提醒事件', () => {
     vi.useFakeTimers();
     vi.stubGlobal('window', { addEventListener: vi.fn(), setInterval: vi.fn() });
     const el = { querySelector: () => null, classList: { add: vi.fn(), remove: vi.fn() }, setAttribute: vi.fn() };
+    const actions = { ...el };
     vi.stubGlobal('document', {
       body: {}, documentElement: {},
-      querySelector: (selector: string) => selector.startsWith('#tk') ? el : null,
+      querySelector: (selector: string) => selector === '#tk-acts' ? actions : selector.startsWith('#tk') ? el : null,
       addEventListener: (name: string, fn: (event: unknown) => void) => listeners.set(name, fn),
     });
     await import('./takeover');
@@ -58,6 +59,15 @@ describe('桌面强提醒事件', () => {
     key({ target: document.body, key: 'Enter', repeat: true, preventDefault });
     expect(preventDefault).toHaveBeenCalledTimes(2);
     expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'A', version: 1 });
+  });
+
+  it('无焦点回车不会停止重复事项，明确点击按钮仍可结束系列', () => {
+    show('daily', 2, true);
+    expect(document.querySelector('#tk-acts')!.innerHTML).toContain('完成并停止重复');
+    listeners.get('keydown')!({ target: document.body, key: 'Enter', preventDefault: vi.fn() });
+    expect(emit).not.toHaveBeenCalled();
+    click('done');
+    expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'daily', version: 2 });
   });
 
   it('队列重绘后的第二次点击不会完成下一条', () => {

@@ -21,7 +21,7 @@ import {
   type ReminderStrength, type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
-import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-form';
+import { buildRecurrence, completionLabel, fieldsFor, ruleFields, type Freq } from './recurrence-form';
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
 import { THEMES, applyTheme, loadTheme, saveTheme } from '../theme';
@@ -784,7 +784,7 @@ function rowHtml(p: Pursuit): string {
       ${!isDone && !isArchived ? `
         <button type="button" class="btn icon-only sm hover-act" data-follow="later" data-id="${esc(p.id)}" title="延期">${ICO.clock(15)}</button>
         <button type="button" class="btn icon-only sm hover-act" data-follow="smaller" data-id="${esc(p.id)}" title="拆小步骤">${ICO.split(15)}</button>` : ''}
-      ${actions.map((a) => `<button type="button" class="btn sm ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+      ${actions.map((a) => `<button type="button" class="btn sm ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
       ${isArchived ? `<button type="button" class="btn sm danger" data-del="${esc(p.id)}" title="永久删除">删除</button>` : ''}
     </div>
   </div>`;
@@ -839,7 +839,7 @@ function stripHtml(): string {
       <div class="acts">
         <button type="button" class="btn sm ghost" data-follow="later" data-id="${esc(p.id)}">延期</button>
         <button type="button" class="btn sm ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>
-        <button type="button" class="btn sm tonal" data-follow="done" data-id="${esc(p.id)}">完成</button>
+        <button type="button" class="btn sm tonal" data-follow="done" data-id="${esc(p.id)}">${completionLabel(p.recurrence)}</button>
       </div>
     </div>`).join('')}
     ${strip.more ? `<div class="strip-more">还有 ${strip.more} 条，去计划按日期查看 →</div>` : ''}`;
@@ -1906,7 +1906,7 @@ async function finishStep(id: string, step: string) {
     if (next) flash('下一步 · ' + next.text);
     else if (pursuit.status === 'active' && await openConfirmDialog({
       title: '所有步骤已完成', detail: '同时完成「' + pursuit.text + '」？',
-      confirmText: '完成事项', cancelText: '保留待办',
+      confirmText: completionLabel(pursuit.recurrence, '完成事项'), cancelText: '保留待办',
     })) await runFollowup(id, 'done');
   } catch (e) {
     flash(msgOf(e));

@@ -17,7 +17,7 @@ import {
   type ServerMessage, type Settings, type StartLead, type StepEdit,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
-import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-form';
+import { buildRecurrence, completionLabel, fieldsFor, ruleFields, type Freq } from './recurrence-form';
 import { FollowupController } from '../alarm';
 import { canTakeOver, NativeTakeover, type TakeoverTicket } from './native-takeover';
 import { ICO } from '../icons';
@@ -395,8 +395,8 @@ function entryHtml(p: Pursuit): string {
     <div class="txt">${esc(p.text)}</div>
       ${delayTag(p)} ${stepButton(p)}
     ${total ? `<div class="prog"><i style="width:${Math.round((done / total) * 100)}%"></i></div>` : ''}
-    <div class="acts">
-      ${actions.map((a) => `<button type="button" class="btn ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+    <div class="acts${p.recurrence && actions.includes('done') ? ' recurring' : ''}">
+      ${actions.map((a) => `<button type="button" class="btn ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
       ${!isDone && !isArchived ? `
         <button type="button" class="btn ghost" data-follow="later" data-id="${esc(p.id)}">延期</button>
         <button type="button" class="btn ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>` : ''}
@@ -478,7 +478,7 @@ function stripHtmlMobile(): string {
       <div class="txt">${esc(p.text)}</div>
       ${delayTag(p)} ${stepButton(p)}
       ${p.steps.length ? `<div class="prog"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></div>` : ''}
-      <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">完成</button></div>
+      <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">${completionLabel(p.recurrence)}</button></div>
     </article>`).join('')}
     ${strip.more ? `<div class="m-strip-more">还有 ${strip.more} 条，去计划按日期查看 →</div>` : ''}`;
 }
@@ -551,7 +551,7 @@ async function finishStep(id: string, step: string) {
     if (next) toast('下一步 · ' + next.text);
     else if (pursuit.status === 'active' && await openConfirmDialog({
       title: '所有步骤已完成', detail: '同时完成「' + pursuit.text + '」？',
-      confirmText: '完成事项', cancelText: '保留待办',
+      confirmText: completionLabel(pursuit.recurrence, '完成事项'), cancelText: '保留待办',
     })) await mobileFollowup(id, 'done');
   } catch (e) {
     toast(msgOf(e));
@@ -795,7 +795,7 @@ function renderDetail() {
 
       <div class="set-group detail-acts">
         ${actionsFor(p.status).includes('done')
-          ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}完成</button>`
+          ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}${completionLabel(p.recurrence)}</button>`
           : ''}
         <div class="detail-acts-grid">
           ${(['later', 'smaller', 'reopen', 'archive'] as FollowupAction[])
@@ -1045,7 +1045,7 @@ function showMobileTakeover(p: Pursuit, total: number) {
       ${next ? `<div class="mt-step"><small>下一步</small>${stepButton(p)}</div>` : ''}
     </div>
     <div class="mt-foot">
-      <button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}完成整项</button>
+      <button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}${completionLabel(p.recurrence, '完成整项')}</button>
       <div class="mt-foot-row">
         <button type="button" class="btn tonal" data-follow="smaller" data-id="${esc(p.id)}">${ICO.split(16)}拆小</button>
         <button type="button" class="btn tonal" data-follow="later" data-id="${esc(p.id)}">${ICO.clock(16)}延期</button>

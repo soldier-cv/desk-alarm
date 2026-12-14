@@ -252,6 +252,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   gap: 8px; margin-top: 12px;
 }
+.entry .acts.recurring { grid-template-columns: max-content 1fr 1fr; }
 .entry .acts .btn { width: 100%; min-height: 40px; padding: 0 10px; font-size: 13.5px; }
 
 .empty {

@@ -12,7 +12,7 @@ export function modeCard(mobile = false) {
   if (!native()) return '';
   return `<section class="${mobile ? 'set-group' : 'set-card'}">
     <h3>${isLocal() ? '本地使用' : '连接服务端'}</h3>
-    <p class="${mobile ? 'set-val' : 'hint'}">${isLocal() ? `数据仅保存在本机。${mobile ? '锁屏提醒需要通知和闹钟权限，手机重启后请重新打开应用。' : ''}备份未加密，导入会覆盖本地数据。` : '本地数据与服务端分开保存。'}</p>
+    <p class="${mobile ? 'set-val' : 'hint'}">${isLocal() ? `数据仅保存在本机。${mobile ? '锁屏提醒需要通知和闹钟权限，手机重启后请重新打开应用。' : ''}备份为明文 JSON，最大 16 MiB。导入会覆盖本地数据。` : '本地数据与服务端分开保存。'}</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
       ${isLocal() ? `<button class="btn tonal sm" data-backup>导出 JSON</button><button class="btn tonal sm" data-restore>导入 JSON</button><button class="btn ghost sm" data-online>连接服务端</button>` : switchButton()}
     </div></section>`;

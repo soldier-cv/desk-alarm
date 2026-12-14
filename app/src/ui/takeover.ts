@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { dayLabel, hhmm, hostOf, lateBy, serverNow, type FollowupAction, type Pursuit } from '../api';
 import { ICO } from '../icons';
+import { completionLabel } from './recurrence-form';
 import { applyTheme, loadTheme } from '../theme';
 import { openDateTimePicker, openStepsDialog } from '../widgets';
 import '../styles.css';
@@ -84,10 +85,11 @@ function item(): Pursuit | null {
 
 function renderActions(p: Payload) {
   const more = p.index < p.items.length - 1;
+  const rule = p.items[p.index].recurrence;
 
   el.acts.innerHTML = `
     <button type="button" class="btn solid" data-act="done">
-      ${ICO.check(17)}<span>完成整项</span><span class="tk-kbd">Enter</span>
+      ${ICO.check(17)}<span>${completionLabel(rule, '完成整项')}</span>${rule ? '' : '<span class="tk-kbd">Enter</span>'}
     </button>
     <button type="button" class="btn tonal" data-act="smaller">${ICO.split(16)}<span>拆小步骤</span></button>
     ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
@@ -268,7 +270,8 @@ document.addEventListener('keydown', (ev) => {
     if (ev.target !== document.body && ev.target !== el.root && ev.target !== document.documentElement) return;
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     ev.preventDefault();
-    void act('done', el.root);
+    // 重复事项的完成会终止后续提醒，只接受明确的按钮操作。
+    if (!item()?.recurrence) void act('done', el.root);
   }
   if (ev.key === 'Escape') {
     void emit('takeover:close-blocked', {});
