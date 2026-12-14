@@ -257,7 +257,7 @@ export interface MyStats {
   serverTs: number;
   /** 本周推进完成数，替代旧的准时率 */
   completedThisWeek: number;
-  /** 历史累计完成数（status=done，不含归档） */
+  /** 累计完成数（含完成后归档，不含直接归档） */
   completedTotal: number;
   /** 当前连续推进天数，断了可以修复不清零 */
   streakDays: number;

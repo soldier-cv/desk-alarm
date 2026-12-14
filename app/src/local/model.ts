@@ -1,3 +1,4 @@
+import { completedBy } from './delays';
 import { changedPlan } from '../../../shared/deadline';
 import { z } from 'zod';
 import {
@@ -347,6 +348,8 @@ export function query(s: State, path: string, now: number) {
     .map((p) => ({ pursuit: p, reason: focusReason(p), suggestedNextStep: suggestNextStep(p) }));
   if (path === '/focus') return { serverTs: now, items };
   if (path !== '/stats/me') throw new Error('本地模式无此功能');
+  const completed = pursuits.filter((p) => completedBy(p, now));
+  const weekStart = mondayOf(now);
   const days = Array.from({ length: 60 }, (_, i) => {
     const d = new Date(now);
     d.setDate(d.getDate() + i - 59);
@@ -357,7 +360,7 @@ export function query(s: State, path: string, now: number) {
     return {
       day,
       focus: n.length,
-      done: pursuits.filter((p) => p.completedAt !== null && p.completedAt >= start && p.completedAt < end).length,
+      done: completed.filter((p) => p.completedAt >= start && p.completedAt < end).length,
       pending: n.filter((x) => x.pending).length,
     };
   });
@@ -366,8 +369,8 @@ export function query(s: State, path: string, now: number) {
   for (let i = today.done ? 59 : 58; i >= 0 && days[i].done; i--) streakDays++;
   return {
     serverTs: now,
-    completedThisWeek: pursuits.filter((p) => p.completedAt !== null && p.completedAt >= mondayOf(now)).length,
-    completedTotal: pursuits.filter((p) => p.status === 'done').length,
+    completedThisWeek: completed.filter((p) => p.completedAt >= weekStart).length,
+    completedTotal: completed.length,
     streakDays,
     today: { focus: items.length, done: today.done, pendingFollowup: today.pending },
     days: days.slice(-7),

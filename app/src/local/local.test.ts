@@ -238,7 +238,7 @@ describe('本地延期复盘', () => {
     followUp(s, p, { version: p.version, action: 'done' }, now + min);
     expect(weekly([current()], now + min)).toMatchObject({ rate: '0%', late: 1, postponed: 1, repeated: [] });
   });
-  it('未知计划排除，提前完成仍算准时，重复换期不累计延期', () => {
+  it('重复换期不累计延期，结束系列不按下期截止计算准时率', () => {
     const { s, p } = setup();
     p.recurrence = { freq: 'daily' };
     followUp(s, p, { version: p.version, action: 'later', to: now + min }, now);
@@ -247,9 +247,9 @@ describe('本地延期复盘', () => {
     expect(delays(expand(s, p, now)).count).toBe(0);
     followUp(s, p, { version: p.version, action: 'done' }, now + min);
     const current = expand(s, p, now);
-    expect(weekly([current], now + min).rate).toBe('100%');
+    expect(weekly([current], now + min)).toMatchObject({ rate: '—', recurring: 1, unknown: 0 });
     delete p.originalDue;
     const old = validated(s);
-    expect(weekly([expand(old, old.pursuits[0], now)], now + min)).toMatchObject({ rate: '—', unknown: 1 });
+    expect(weekly([expand(old, old.pursuits[0], now)], now + min)).toMatchObject({ rate: '—', recurring: 1, unknown: 0 });
   });
 });

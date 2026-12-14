@@ -397,7 +397,18 @@ try {
     `stats=${stats.json.today?.focus} focus=${focus2.json.items?.length}`);
   ok('看板带完成数与 7 天数据',
     typeof stats.json.today?.done === 'number' && stats.json.days?.length === 7);
-  ok('看板带累计完成数', typeof stats.json.completedTotal === 'number');
+  ok('完成后归档保留完成时间与累计完成数',
+    archived.json.pursuit?.completedAt === redone.json.pursuit?.completedAt && stats.json.completedTotal === 1);
+  const west = await api('/stats/me?tz=Etc%2FGMT%2B12', { token: ta });
+  const east = await api('/stats/me?tz=Pacific%2FKiritimati', { token: ta });
+  const invalid = await api('/stats/me?tz=Unknown%2FInvalid', { token: ta });
+  const localDay = (ms, hours) => new Date(ms + hours * 3600000).toISOString().slice(0, 10);
+  ok('跨日时按设备日历归组，完成数不变', [ [west, -12], [east, 14] ].every(([res, offset]) =>
+    res.status === 200 && res.json.completedTotal === 1 &&
+    res.json.days.at(-1).day === localDay(res.json.serverTs, offset) &&
+    res.json.days.find(d => d.day === localDay(redone.json.pursuit.completedAt, offset))?.done === 1));
+  ok('不传时区或无效时区沿用 UTC', [stats, invalid].every(res =>
+    res.status === 200 && res.json.days.at(-1).day === localDay(res.json.serverTs, 0)));
 
   /* ------------------------------------------------------------ WS */
   console.log('\n实时通道');

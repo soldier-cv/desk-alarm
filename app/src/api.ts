@@ -455,7 +455,10 @@ export const api = {
   patchSettings: (p: Partial<Settings>) =>
     req<{ settings: Settings }>('/settings', { method: 'PATCH', body: JSON.stringify(p) }),
 
-  myStats: () => req<MyStats>('/stats/me'),
+  myStats: () => {
+    const zone = isLocal() ? undefined : Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return req<MyStats>(zone ? '/stats/me?tz=' + encodeURIComponent(zone) : '/stats/me');
+  },
 
   devices: () => req<{ devices: Device[] }>('/devices'),
 

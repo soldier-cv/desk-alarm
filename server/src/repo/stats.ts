@@ -60,31 +60,35 @@ export async function getOverview(): Promise<Overview> {
   };
 }
 
-/**
- * 单用户看板。PG 连接固定 timezone=UTC，所以 now()::date 就是项目的 UTC 日界线。
- * 今日聚焦取 buildFocus 的条数（与主界面同一口径）；7 天柱状图的 focus 按当天 nudges 数（被触达次数）。
- */
-export async function getMyStats(userId: string): Promise<MyStats> {
-  const daily = await rows<{ day: string; focus: number; done: number; pending: number }>(
-    `WITH d AS (
-       SELECT generate_series((now()::date - interval '59 days')::date,
-                              now()::date, interval '1 day')::date AS day
+// 只在这次统计中使用客户端日历，缺省或数据库不认识的时区沿用 UTC。
+export async function getMyStats(userId: string, timeZone?: string): Promise<MyStats> {
+  const daily = await rows<{ day: string; weekday: number; focus: number; done: number; pending: number; total: number }>(
+    `WITH zone AS MATERIALIZED (
+       SELECT COALESCE((SELECT name FROM pg_timezone_names WHERE name = $2 LIMIT 1), 'UTC') AS tz
+     ), calendar AS (
+       SELECT (now() AT TIME ZONE tz)::date - n AS day FROM zone, generate_series(0, 59) n
+     ), completed AS (
+       SELECT (p.completed_at AT TIME ZONE tz)::date AS day, count(*)::int AS done
+         FROM pursuits p, zone
+        WHERE p.user_id = $1 AND p.status IN ('done', 'archived') AND p.completed_at <= now()
+        GROUP BY 1
+     ), activity AS (
+       SELECT (n.at AT TIME ZONE tz)::date AS day, count(*)::int AS focus,
+              count(*) FILTER (WHERE n.state = 'pending')::int AS pending
+         FROM nudges n, zone
+        WHERE n.user_id = $1 AND n.at >= now() - interval '61 days'
+        GROUP BY 1
      )
-     SELECT t.day::text AS day,
-       (SELECT count(*)::int FROM nudges n
-          WHERE n.user_id = $1 AND date(n.at) = t.day) AS focus,
-       (SELECT count(*)::int FROM pursuits p
-          WHERE p.user_id = $1 AND p.completed_at IS NOT NULL
-            AND date(p.completed_at) = t.day) AS done,
-       (SELECT count(*)::int FROM nudges n
-          WHERE n.user_id = $1 AND date(n.at) = t.day
-            AND n.state = 'pending') AS pending
-     FROM d t ORDER BY t.day ASC`,
-    [userId],
+     SELECT c.day::text AS day, extract(isodow FROM c.day)::int AS weekday,
+            COALESCE(a.focus, 0) AS focus, COALESCE(d.done, 0) AS done, COALESCE(a.pending, 0) AS pending,
+            (SELECT COALESCE(sum(done), 0)::int FROM completed) AS total
+       FROM calendar c LEFT JOIN completed d USING (day) LEFT JOIN activity a USING (day)
+      ORDER BY c.day`,
+    [userId, timeZone ?? null],
   );
 
   const days = daily.slice(-7).map((r) => ({ day: r.day, focus: r.focus, done: r.done, pending: r.pending }));
-  const today = daily[daily.length - 1] ?? { day: '', focus: 0, done: 0, pending: 0 };
+  const today = daily[daily.length - 1];
   const focusCount = (await buildFocus(userId)).items.length;
 
   // 今天还没结束时不算断：从前一天起算连续天数
@@ -95,20 +99,10 @@ export async function getMyStats(userId: string): Promise<MyStats> {
     else break;
   }
 
-  const weekRow = await one<{ n: number }>(
-    `SELECT count(*)::int AS n FROM pursuits
-      WHERE user_id = $1 AND completed_at >= date_trunc('week', now())`,
-    [userId],
-  );
-  const totalRow = await one<{ n: number }>(
-    "SELECT count(*)::int AS n FROM pursuits WHERE user_id = $1 AND status = 'done'",
-    [userId],
-  );
-
   return {
     serverTs: Date.now(),
-    completedThisWeek: weekRow?.n ?? 0,
-    completedTotal: totalRow?.n ?? 0,
+    completedThisWeek: daily.slice(-today.weekday).reduce((n, day) => n + day.done, 0),
+    completedTotal: today.total,
     streakDays,
     today: { focus: focusCount, done: today.done, pendingFollowup: today.pending },
     days,
