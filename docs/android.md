@@ -11,6 +11,7 @@ Android 端的差异：
 3. **无设备锁定 / PIN**：桌面和移动端都不提供设备锁定与 PIN，锁屏后照常接收提醒。
 4. **图标**：`icons/android/` 的 launcher 图标由桌面 `icon.png` 直接生成（无 Tauri 默认的黑色外框），`gen/android/.../res/` 里是同一份拷贝
 5. **明文 HTTP**：服务端地址是用户在运行时填的 `http://<局域网 IP>:8091`，所以 `gen/android/app/build.gradle.kts` 里 `usesCleartextTraffic` 在 `defaultConfig` 就置为 `true`（Tauri 默认只给 debug 开，release 会被 Android 直接拦掉，表现为「测试连接连不上」）。`connect-src` 同理保持宽松，不能把具体地址写进白名单
+6. **强提醒抢前台**：收到 L4 强提醒时，常驻服务把 `MainActivity` 拉到前台、亮屏并越过锁屏，直接渲染全屏接管模态，效果对齐桌面端的置顶接管窗。详见「强提醒抢前台」一节
 
 ## 当前状态：代码就绪，发版走 GitHub Actions
 
@@ -129,6 +130,17 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 省电的做法是**待机时不保持连接**：后台只挂一个精确闹钟，醒在「下一条截止前 45 秒」和「现在 + 10 分钟」里更早的那个，连一次、收 `welcome`、发通知、重排、再睡。免打扰时段服务端一条都不发（`driveUser` 直接 `continue`，`welcome.overdue` 也清空），所以整段睡到 `quietEnd - 45s`，醒来连住跨过 `quietEnd` 接补发。到点窗口内连住到 `dueAt + 60s`，服务端在 `dueAt` 那一秒推过来，准时性不变。`PARTIAL_WAKE_LOCK` 只在醒来和前台期间持有，待机时放掉。完整取舍见 `docs/wake-plan.md`。
 
 边界闹钟用 `setExactAndAllowWhileIdle`（清单同时声明 `SCHEDULE_EXACT_ALARM` 与 `USE_EXACT_ALARM`）。拿不到精确闹钟权限时退化成 `setAndAllowWhileIdle`，可能晚几分钟叫醒，`welcome` 的补发兜底不会丢。待机时这台手机在设备列表里显示离线，下次醒来连上就恢复。已知边界：重启后闹钟和常驻服务都不会自己起来（没有 `BOOT_COMPLETED`），要等打开应用；免打扰里从桌面端改时段，手机睡着收不到 `settings.changed`，会按旧时段醒，醒来立刻用新设置重排；远端新建、10 分钟内就到点的条目最晚晚一个同步间隔。断连重连是指数退避（3 秒起到 5 分钟封顶，带抖动）。
+
+## 强提醒抢前台
+
+桌面端强提醒是独立接管窗（`set_always_on_top(true)` + `set_focus()`），Android 只有一个 WebView Activity，没有「窗口永远置顶」的原生概念，所以走另一条路达到同样的效果：
+
+- 原生常驻服务收到 `pursuit.nudge`（`level == 4`）或 `welcome.overdue` 里的强提醒时，若应用不在前台，先把条目 id/文案写进 `SharedPreferences`，再用 `FLAG_ACTIVITY_NEW_TASK or FLAG_ACTIVITY_SINGLE_TOP` 拉起 `MainActivity`。服务本身带可见的前台服务通知，Android 10+ 允许这样从后台启动 Activity。
+- `MainActivity` 只在带 `TAKEOVER` extra 的拉起里调 `setShowWhenLocked(true)` / `setTurnScreenOn(true)`（API 27+），亮屏且显示在锁屏之上；普通启动不受影响。
+- WebView 的 JS 在启动和每次 `visibilitychange` 回到前台时调 `plugin:push|takeover` 取走待处理条目，直接入接管队列并渲染全屏模态；WS 的 `welcome` / `pursuit.nudge` 仍会补发全量，按 id 去重。队列清空后调 `plugin:push|finishTakeover` 还掉锁屏/亮屏标志。
+- 警告条与桌面接管窗一样整条无缝滚动，且不受系统「减少动态效果」影响。
+
+这不是悬浮窗：它没有申请 `SYSTEM_ALERT_WINDOW`，不会浮在任意第三方 App 之上，而是把 App 本身切到前台。部分国产 ROM 有额外的「后台弹出界面 / 自启动」限制，需要在系统设置里放行；没放行时退化为原来的常驻通知，点通知仍能进入接管。免打扰时段服务不连、不响应强提醒，不会亮屏打扰。
 
 ## 已知的好消息
 

@@ -49,6 +49,7 @@ const mobileTakeoverQueue: Pursuit[] = [];
 function showNextMobileTakeover() {
   if (!mobileTakeoverQueue.length) {
     document.getElementById('m-takeover')?.remove();
+    if (hasTauri()) void invoke('plugin:push|finishTakeover').catch(() => {});
     return;
   }
   showMobileTakeover(mobileTakeoverQueue[0], mobileTakeoverQueue.length);
@@ -59,6 +60,24 @@ function removeMobileTakeover(id: string) {
   if (i < 0) return;
   mobileTakeoverQueue.splice(i, 1);
   showNextMobileTakeover();
+}
+
+async function consumeNativeTakeover() {
+  if (!hasTauri()) return;
+  try {
+    const pending = await invoke<{ id: string; text: string } | null>('plugin:push|takeover');
+    if (!pending?.id) return;
+    let p: Pursuit | null = findPursuit(pending.id) ?? null;
+    if (!p) {
+      const list = await api.allPursuits();
+      p = list.find((x) => x.id === pending.id) ?? null;
+    }
+    if (!p) return;
+    const idx = mobileTakeoverQueue.findIndex((x) => x.id === p!.id);
+    if (idx >= 0) mobileTakeoverQueue[idx] = p;
+    else mobileTakeoverQueue.push(p);
+    showNextMobileTakeover();
+  } catch { /* 插件未就绪时忽略，WS 仍会补发全量 */ }
 }
 
 const control = new FollowupController({
@@ -73,6 +92,8 @@ const control = new FollowupController({
     else mobileTakeoverQueue.push(p);
     showNextMobileTakeover();
   },
+  // 接管队列按条目 id 显式出队：control.active 只跟踪最后一次 nudge，
+  // 上线补发的接管项根本没经过 fire，多点一条时 active 也不是当前展示的那条。
   onStop: (p, reason) => {
     removeMobileTakeover(p.id);
     if (!isLocal() && reason === 'elsewhere' && Date.now() - (localHandled.get(p.id) ?? 0) > 3000) {
@@ -954,6 +975,25 @@ async function mobileClone(id: string) {
   }
 }
 
+const mobileWarnCopy = `<span>${ICO.alert(20)}</span><span>WARNING</span><i>///</i><span>强提醒到点，必须处理</span><i>///</i>`;
+const MOBILE_WARN_SPEED = 120;
+
+function fillMobileWarn() {
+  const run = document.querySelector<HTMLElement>('#m-takeover .mt-warn-run');
+  if (!run) return;
+  const copy = run.firstElementChild as HTMLElement;
+  const unit = copy.getBoundingClientRect().width;
+  if (!unit) return;
+  const trackW = run.parentElement!.getBoundingClientRect().width;
+  const need = Math.max(2, Math.ceil(trackW / unit) + 1);
+  while (run.children.length < need) run.appendChild(copy.cloneNode(true));
+  while (run.children.length > need) run.lastElementChild!.remove();
+  run.style.setProperty('--mt-warn-n', String(need));
+  run.style.setProperty('--mt-warn-dur', `${unit / MOBILE_WARN_SPEED}s`);
+}
+window.addEventListener('resize', fillMobileWarn);
+document.fonts?.ready.then(fillMobileWarn);
+
 function showMobileTakeover(p: Pursuit, total: number) {
   document.getElementById('m-takeover')?.remove();
   const host = document.createElement('div');
@@ -964,8 +1004,8 @@ function showMobileTakeover(p: Pursuit, total: number) {
   const overdueHint = p.dueAt !== null && p.dueAt < serverNow() ? `已逾期 ${lateBy(p.dueAt)} · ` : '';
   host.innerHTML = `
     <div class="mt-warn">
-      <span>${ICO.alert(18)} 强提醒到点</span>
-      <span>${total > 1 ? `1 / ${total} 条，逐条处理` : '必须处理'}</span>
+      <div class="mt-warn-track"><div class="mt-warn-run"><span class="mt-warn-copy">${mobileWarnCopy}</span></div></div>
+      <span class="mt-warn-count">${total > 1 ? `1 / ${total} 条，逐条处理` : '必须处理'}</span>
     </div>
     <div class="mt-body">
       <div class="mt-clock">${hhmm(at)}</div>
@@ -982,6 +1022,7 @@ function showMobileTakeover(p: Pursuit, total: number) {
       <button type="button" class="btn danger block" data-follow="archive" data-id="${esc(p.id)}">归档</button>
     </div>`;
   document.body.appendChild(host);
+  fillMobileWarn();
   bindFollowButtons(host);
 }
 
@@ -1365,6 +1406,7 @@ function boot() {
     void startNativePush().then((ok) => { nativePush = ok; });
   }
   void refresh();
+  void consumeNativeTakeover();
 
   // 后台交给原生常驻服务，前台连接在页面隐藏时让出；没有原生服务时保持连接
   document.addEventListener('visibilitychange', () => {
@@ -1374,6 +1416,7 @@ function boot() {
       if (!isLocal() && !rt) connect();
       void refresh();
       if (proximityTimer === null) tick();
+      void consumeNativeTakeover();
     }
   });
 

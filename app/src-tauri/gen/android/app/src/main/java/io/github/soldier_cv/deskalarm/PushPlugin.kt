@@ -7,6 +7,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 @InvokeArg
@@ -87,5 +88,33 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "停止推送失败")
     }
+  }
+
+  /** 取走服务在拉起 Activity 前落下的强提醒条目；一次性消费，WS 仍会补发全量。 */
+  @Command
+  fun takeover(invoke: Invoke) {
+    val sp = activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
+    val id = sp.getString(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID, null)
+    if (id.isNullOrBlank()) {
+      invoke.resolve()
+      return
+    }
+    val text = sp.getString(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT, null) ?: ""
+    sp.edit().remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
+      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT).apply()
+    val ret = JSObject()
+    ret.put("id", id)
+    ret.put("text", text)
+    invoke.resolve(ret)
+  }
+
+  /** 接管队列清空后还掉锁屏/亮屏标志，并清掉可能残留的待处理条目。 */
+  @Command
+  fun finishTakeover(invoke: Invoke) {
+    (activity as? MainActivity)?.clearTakeoverFlags()
+    activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE).edit()
+      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
+      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT).apply()
+    invoke.resolve()
   }
 }

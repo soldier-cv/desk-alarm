@@ -462,6 +462,7 @@ class DeskAlarmKeepAliveService : Service() {
         val reason = msg.optString("reason")
         if (!markReason(id, reason)) return
         post(id, text, reason, level)
+        if (level == 4 && !appForeground) bringToFront(id, text)
     }
 
     /** 醒来补发服务端算好的逾期：强提醒逐条响，弱提醒 3 小时内只汇总一次。 */
@@ -478,7 +479,10 @@ class DeskAlarmKeepAliveService : Service() {
             val reason = p.optString("reason")
             if (id.isEmpty() || text.isEmpty() || reason.isEmpty()) continue
             if (p.optInt("level", 2) >= 4) {
-                if (markReason(id, reason)) post(id, text, reason, 4)
+                if (markReason(id, reason)) {
+                    post(id, text, reason, 4)
+                    if (!appForeground) bringToFront(id, text)
+                }
             } else {
                 weakCount++
                 val due = p.optLong("dueAt", now)
@@ -648,6 +652,21 @@ class DeskAlarmKeepAliveService : Service() {
         )
     }
 
+    /** 强提醒抢前台：本服务是带可见通知的前台服务，Android 10+ 允许这样拉起 Activity。 */
+    private fun bringToFront(pursuitId: String, text: String) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TAKEOVER_ID, pursuitId)
+            .putString(KEY_TAKEOVER_TEXT, text)
+            .apply()
+        main.post {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_TAKEOVER, true)
+            }
+            try { startActivity(intent) } catch (_: Exception) {}
+        }
+    }
+
     private fun overdueLabel(dueAtMs: Long): String {
         val min = ((System.currentTimeMillis() - dueAtMs).coerceAtLeast(0L)) / 60_000L
         if (min < 1L) return "片刻"
@@ -704,6 +723,10 @@ class DeskAlarmKeepAliveService : Service() {
     private fun cancel(pursuitId: String) {
         if (pursuitId.isEmpty()) return
         notifiedReason.remove(pursuitId)
+        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (sp.getString(KEY_TAKEOVER_ID, null) == pursuitId) {
+            sp.edit().remove(KEY_TAKEOVER_ID).remove(KEY_TAKEOVER_TEXT).apply()
+        }
         main.post {
             try { nm.cancel(notifyId(pursuitId)) } catch (_: Exception) {}
         }
@@ -781,6 +804,9 @@ class DeskAlarmKeepAliveService : Service() {
         const val PREFS = "deskalarm_push"
         const val KEY_BASE = "baseUrl"
         const val KEY_TOKEN = "token"
+        const val KEY_TAKEOVER_ID = "takeoverId"
+        const val KEY_TAKEOVER_TEXT = "takeoverText"
+        const val EXTRA_TAKEOVER = "io.github.soldier_cv.deskalarm.TAKEOVER"
         private const val KEY_QUIET_START = "quietStartMin"
         private const val KEY_QUIET_END = "quietEndMin"
         private const val CH_RUNNING = "deskalarm_keepalive"

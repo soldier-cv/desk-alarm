@@ -1,6 +1,7 @@
 package io.github.soldier_cv.deskalarm
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,28 @@ class MainActivity : TauriActivity() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+    }
+    applyTakeoverFlags(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    applyTakeoverFlags(intent)
+  }
+
+  // 只在强提醒拉起时越过锁屏并亮屏；处理完由 JS 调 plugin:push|finishTakeover 清掉
+  private fun applyTakeoverFlags(intent: Intent?) {
+    if (intent?.getBooleanExtra(DeskAlarmKeepAliveService.EXTRA_TAKEOVER, false) != true) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      setShowWhenLocked(true)
+      setTurnScreenOn(true)
+    }
+  }
+
+  fun clearTakeoverFlags() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      setShowWhenLocked(false)
+      setTurnScreenOn(false)
     }
   }
 

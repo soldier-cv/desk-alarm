@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Added
+- Android 强提醒改为抢前台：收到 L4 强提醒时常驻服务拉起 `MainActivity`、亮屏并越过锁屏，直接渲染全屏接管模态，对齐桌面端接管窗的置顶抢焦点效果；警示条也改成与桌面一致的无缝滚动。不是悬浮窗，部分国产 ROM 需放行「后台弹出界面」。设计见 `docs/android.md`。
+
+### Fixed
+- Android 强提醒接管窗点「完成 / 拆小 / 延期 / 归档」后卡在原地不收起：接管队列改为按条目 id 显式出队，不再依赖 `control.active`——上线补发的接管项没经过 nudge、active 为空，队列多条时 active 也不是当前展示的那条，原先两种情况都出不了队。现在处理完会收起或切到下一条。
+
 ## [v2.6.1] - 2026-12-13
 
 ### Fixed
