@@ -203,10 +203,8 @@ jobs:
         shell: bash
         run: |
           cd app
-          npx tauri build --bundles nsis
-          # 不发版时打包器仍会生成 .sig（createUpdaterArtifacts），
-          # 但那是没签过名的空壳，留着会让人误以为产物可用于更新
-          rm -f app/src-tauri/target/release/bundle/nsis/*.sig
+          # 预构建不注入发布私钥，仅本次关闭更新签名产物，保留 NSIS 安装包。
+          npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       # .sig 必须和安装包一起留着：latest.json 里要填它的内容
       - name: Upload artifacts
