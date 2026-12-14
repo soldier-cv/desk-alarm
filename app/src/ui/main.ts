@@ -1,4 +1,5 @@
 import { askDelay, deadlineHistory, delayBoard, delayTag, progressHtml, stepButton } from './deadlines';
+import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
@@ -2171,10 +2172,14 @@ function wireEvents() {
     quiet('open_external', { url: ev.payload.url });
   });
   let lastCaptureId: string | undefined;
-  listen<{ requestId: string; text: string; dueAt: number | null; kind: string; strength: ReminderStrength }>(
+  listen<{ requestId: string; owner: string; text: string; dueAt: number | null; kind: string; strength: ReminderStrength }>(
     'capture:submit', async (ev) => {
-      const { requestId, text, dueAt, kind, strength } = ev.payload;
+      const { requestId, owner, text, dueAt, kind, strength } = ev.payload;
       if (!requestId || requestId === lastCaptureId) return;
+      if (!owner || owner !== captureOwner()) {
+        send('capture:result', { requestId, ok: false, message: '账号或使用模式已改变，请重新打开快速记' });
+        return;
+      }
       lastCaptureId = requestId;
       try {
         await api.create({

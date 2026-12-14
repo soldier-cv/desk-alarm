@@ -23,13 +23,18 @@ function element() {
 
 let q: ReturnType<typeof element>, go: ReturnType<typeof element>, preview: ReturnType<typeof element>;
 
+const storage = new Map<string, string>();
+
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers();
   emit.mockClear();
   listeners.clear();
   const nodes = new Map([['#q', q = element()], ['#q-go', go = element()], ['#parse', preview = element()]]);
-  vi.stubGlobal('window', globalThis);
+  storage.clear();
+  storage.set('deskalarm.mode', 'local');
+  vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout }));
   vi.stubGlobal('document', Object.assign(new EventTarget(), {
     querySelector: (key: string) => nodes.get(key) ?? element(),
   }));
@@ -94,6 +99,36 @@ describe('快速记跨窗口保存', () => {
     q.dispatchEvent(new Event('input'));
     ack(0, true);
     expect(q.value).toBe('下一条');
+  });
+
+  it('切换模式、账号或服务器时清除旧稿，迟到的回执不影响新账号', async () => {
+    press('Enter');
+    await vi.advanceTimersByTimeAsync(0);
+    storage.set('deskalarm.mode', 'online');
+    const login = (userId: string, host = 'a.test') => {
+      storage.set('deskalarm.config', JSON.stringify({ user: { id: userId }, baseUrl: 'https://' + host, token: 'test-secret' }));
+    };
+    login('a');
+    window.dispatchEvent(new Event('storage'));
+    expect(q.value).toBe('');
+    expect(q.readOnly || go.disabled).toBe(false);
+    q.value = '账号 A';
+    ack(0, true);
+    expect(q.value).toBe('账号 A');
+    login('b');
+    // 即使错过 storage 事件，发送之前也会重新核对。
+    press('Enter');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(q.value).toBe('');
+    expect(emit).toHaveBeenCalledTimes(1);
+    q.value = '账号 B';
+    press('Enter');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(emit.mock.calls[1][1]).toMatchObject({ owner: JSON.stringify(['https://a.test', 'b']) });
+    expect(JSON.stringify(emit.mock.calls)).not.toContain('test-secret');
+    login('b', 'b.test');
+    listeners.get('capture:focus')!({});
+    expect(q.value).toBe('');
   });
 
   it('事件发送异常后立即解除保存状态', async () => {

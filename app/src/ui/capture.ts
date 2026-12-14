@@ -5,6 +5,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { parseInput, type Parsed, type ReminderStrength } from '../api';
+import { captureOwner } from './capture-owner';
 import { ICO } from '../icons';
 import { applyTheme, loadTheme } from '../theme';
 import '../styles.css';
@@ -29,6 +30,7 @@ let savedTimer: number | null = null;
 type CaptureResult = { requestId: string; ok: boolean; message?: string };
 let pending: { requestId: string; raw: string; timer: number } | null = null;
 let resultReady: Promise<unknown> | undefined;
+let owner = captureOwner();
 
 function esc(s: string): string {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -94,8 +96,27 @@ function setSaving(busy: boolean) {
   strSeg.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
 }
 
+function syncOwner() {
+  const next = captureOwner();
+  if (owner === next) return true;
+  owner = next;
+  if (pending) clearTimeout(pending.timer);
+  pending = null;
+  if (savedTimer !== null) clearTimeout(savedTimer);
+  saved.classList.remove('on');
+  saved.hidden = true;
+  savedText.textContent = '';
+  input.value = '';
+  strength = 'weak';
+  setSaving(false);
+  renderParse('');
+  return false;
+}
+
+window.addEventListener('storage', syncOwner);
+
 function finish({ requestId, ok, message }: CaptureResult) {
-  if (!pending || pending.requestId !== requestId) return;
+  if (!syncOwner() || !pending || pending.requestId !== requestId) return;
   const { raw, timer } = pending;
   clearTimeout(timer);
   pending = null;
@@ -114,11 +135,16 @@ function finish({ requestId, ok, message }: CaptureResult) {
 }
 
 async function submit() {
+  if (!syncOwner()) return;
+  if (!owner) {
+    parse.textContent = '请先在主窗口选择本地使用或登录';
+    return;
+  }
   const raw = input.value;
   const text = raw.trim();
   if (!text || pending) return;
   const requestId = crypto.randomUUID();
-  const payload = { requestId, text, dueAt: picked.remindAt, kind: picked.kind, strength };
+  const payload = { requestId, owner, text, dueAt: picked.remindAt, kind: picked.kind, strength };
   const timer = window.setTimeout(() => {
     finish({ requestId, ok: false, message: '未收到保存结果，请先核对待办列表再重试' });
   }, 20_000);
@@ -129,7 +155,7 @@ async function submit() {
     resultReady ??= listen<CaptureResult>('capture:result', ({ payload }) => finish(payload))
       .catch((err) => { resultReady = undefined; throw err; });
     await resultReady;
-    if (pending?.requestId === requestId) await emit('capture:submit', payload);
+    if (syncOwner() && pending?.requestId === requestId) await emit('capture:submit', payload);
   } catch {
     finish({ requestId, ok: false, message: '无法发送到主窗口，草稿已保留' });
   }
@@ -166,12 +192,14 @@ document.addEventListener('keydown', async (ev) => {
 });
 
 listen('capture:focus', () => {
+  syncOwner();
   input.focus();
   input.select();
 });
 
 getCurrentWindow().onFocusChanged(({ payload }) => {
-  if (!payload) void invoke('hide_capture');
+  if (payload) syncOwner();
+  else void invoke('hide_capture');
 });
 
 renderParse('');
