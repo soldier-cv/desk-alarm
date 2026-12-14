@@ -15,7 +15,10 @@ async function call(path, { method = 'GET', token, body } = {}) {
   return { status: res.status, json: await res.json().catch(() => ({})) };
 }
 
-const ok = (n, c, x = '') => console.log(`${c ? 'PASS' : 'FAIL'}  ${n} ${x}`);
+const ok = (n, c, x = '') => {
+  if (!c) process.exitCode = 1;
+  console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${c || !x ? '' : ' ' + x}`);
+};
 const login = (username, password, machineId) => call('/auth/login', {
   method: 'POST',
   body: { username, password, deviceName: 'iso-check', platform: 'windows', machineId },
@@ -26,7 +29,7 @@ if (setupState.json.needed) {
   const s = await call('/setup', { method: 'POST', body: {
     username: USER, password: PASS, confirmPassword: PASS,
   } });
-  console.log(`${s.status === 201 ? 'PASS' : 'FAIL'}  初始化管理员 ${s.status}`);
+  ok('初始化管理员', s.status === 201, s.status);
 }
 const admin = await login(USER, PASS, 'iso-admin');
 ok('管理员登录', admin.status === 200 && !!admin.json.token, admin.json.error ?? '');
@@ -35,13 +38,13 @@ const suffix = Date.now();
 const aliceName = `iso-alice-${suffix}`;
 const created = await call('/admin/users', {
   method: 'POST', token: admin.json.token,
-  body: { username: aliceName, password: 'alice-pass-123', role: 'user' },
+  body: { username: aliceName, password: 'alice-pass-123', confirmPassword: 'alice-pass-123' },
 });
 ok('管理员创建用户', created.status === 201, JSON.stringify(created.json).slice(0, 120));
 const aliceId = created.json.user?.id;
 
-const alice = await login(aliceName, 'alice-pass-123', 'iso-machine-1');
-ok('新用户登录', alice.status === 200 && !!alice.json.token, JSON.stringify(alice.json).slice(0, 120));
+const alice = await login(aliceName, 'alice-pass-123', `iso-machine-${suffix}`);
+ok('新用户登录', alice.status === 200 && !!alice.json.token, alice.json.error ?? alice.status);
 
 const text = `隔离测试-${suffix}`;
 const mine = await call('/pursuits', {
@@ -67,13 +70,14 @@ ok('设备列表按用户隔离',
 
 // 设备随用户走：同一 machine-id 切到另一个用户
 const bobName = `iso-bob-${suffix}`;
-await call('/admin/users', {
+const bobCreated = await call('/admin/users', {
   method: 'POST', token: admin.json.token,
-  body: { username: bobName, password: 'bob-pass-123', role: 'user' },
+  body: { username: bobName, password: 'bob-pass-123', confirmPassword: 'bob-pass-123' },
 });
-const bob = await login(bobName, 'bob-pass-123', 'iso-machine-1');
-ok('同机换人登录成功', bob.status === 200, JSON.stringify(bob.json).slice(0, 100));
-ok('设备 ID 被复用', bob.json.device?.id === alice.json.device?.id);
+ok('创建第二个用户', bobCreated.status === 201, bobCreated.json.error);
+const bob = await login(bobName, 'bob-pass-123', `iso-machine-${suffix}`);
+ok('同机换人登录成功', bob.status === 200, bob.json.error ?? bob.status);
+ok('设备 ID 被复用', !!bob.json.device?.id && bob.json.device.id === alice.json.device?.id);
 const oldToken = await call('/pursuits', { token: alice.json.token });
 ok('旧用户会话在同一设备切换后失效', oldToken.status === 401, `status=${oldToken.status}`);
 const bobDevices = await call('/devices', { token: bob.json.token });
@@ -87,8 +91,7 @@ const hz = await fetch(`${BASE}/healthz`).then((r) => r.json());
 ok('API 直接对外、健康检查可用', hz?.ok === true && hz?.db === true, JSON.stringify(hz));
 
 // 清理
-await call(`/admin/users/${aliceId}`, { method: 'DELETE', token: admin.json.token });
-const bobId = (await call('/admin/users', { token: admin.json.token })).json.users
-  ?.find((u) => u.username === bobName)?.id;
+if (aliceId) await call(`/admin/users/${aliceId}`, { method: 'DELETE', token: admin.json.token });
+const bobId = bobCreated.json.user?.id;
 if (bobId) await call(`/admin/users/${bobId}`, { method: 'DELETE', token: admin.json.token });
 console.log('\n完成');
