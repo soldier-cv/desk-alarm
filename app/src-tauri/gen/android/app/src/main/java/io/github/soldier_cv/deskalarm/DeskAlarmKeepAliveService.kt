@@ -37,6 +37,7 @@ class DeskAlarmKeepAliveService : Service() {
     private val alarm by lazy { getSystemService(Context.ALARM_SERVICE) as AlarmManager }
     private var wakeLock: PowerManager.WakeLock? = null
     private var client: OkHttpClient? = null
+    @Volatile
     private var socket: WebSocket? = null
     private var pingTask: ScheduledFuture<*>? = null
     private var reconnectTask: ScheduledFuture<*>? = null
@@ -107,7 +108,11 @@ class DeskAlarmKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildRunningNotification())
-        if (LocalAlarms.enabled(this)) { stopSelf(); return START_NOT_STICKY }
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (LocalAlarms.enabled(this) || !prefs.contains(KEY_TOKEN) || !prefs.contains(KEY_BASE)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_WAKE -> onPlanWake()
             ACTION_QUIET_START -> if (inQuiet()) enterQuiet()
@@ -158,9 +163,8 @@ class DeskAlarmKeepAliveService : Service() {
         onPlanWake()
     }
 
-    fun applyConfig(baseUrl: String, token: String) {
-        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        sp.edit().putString(KEY_BASE, baseUrl).putString(KEY_TOKEN, token).apply()
+    fun applyConfig() {
+        if (!running) return
         if (!appForeground && (hibernating || inQuiet())) return
         dropSocket()
         if (appForeground) startLive() else onPlanWake()
@@ -344,14 +348,33 @@ class DeskAlarmKeepAliveService : Service() {
                 try { handle(JSONObject(text)) } catch (_: Exception) {}
             }
 
+            private fun unauthorized(webSocket: WebSocket) {
+                main.post {
+                    // 旧连接的延迟回调不能让新账号退出。
+                    if (socket === webSocket && sp.getString(KEY_TOKEN, null) == token &&
+                        sp.getString(KEY_BASE, null) == base) {
+                        runCatching { clearSession(this@DeskAlarmKeepAliveService) }.onFailure {
+                            android.util.Log.w("DeskAlarm", "清理失效的推送会话失败")
+                        }
+                    }
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (code == 4401) unauthorized(webSocket)
+                webSocket.close(1000, null)
+            }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket !== webSocket) return
+                if (response?.code == 401) return unauthorized(webSocket)
                 socket = null
                 endSession()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
+                if (code == 4401) return unauthorized(webSocket)
                 socket = null
                 endSession()
             }
@@ -590,6 +613,7 @@ class DeskAlarmKeepAliveService : Service() {
     }
 
     private fun setAlarm(at: Long, action: String, code: Int) {
+        if (!running) return
         val pi = alarmIntent(action, code)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarm.canScheduleExactAlarms()) {
@@ -720,6 +744,7 @@ class DeskAlarmKeepAliveService : Service() {
         lastWeakDigestAt = System.currentTimeMillis()
         val body = "最早一条已逾期 ${overdueLabel(oldestDueAt)}${if (sample.isNotEmpty()) " · $sample" else ""}"
         main.post {
+            if (!running || LocalAlarms.enabled(this)) return@post
             val n = NotificationCompat.Builder(this, CH_WEAK)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle("有 $count 条提醒已逾期未处理")
@@ -733,6 +758,7 @@ class DeskAlarmKeepAliveService : Service() {
 
     private fun postMissed(count: Int) {
         main.post {
+            if (!running || LocalAlarms.enabled(this)) return@post
             val n = NotificationCompat.Builder(this, CH_STRONG)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle("有 $count 条跟进等你处理")
@@ -748,6 +774,7 @@ class DeskAlarmKeepAliveService : Service() {
         if (pursuitId.isEmpty()) return
         notifiedReason.remove(pursuitId)
         main.post {
+            if (!running || LocalAlarms.enabled(this)) return@post
             TakeoverRoute.cancel(this, pursuitId)
             try { nm.cancel(notifyId(pursuitId)) } catch (_: Exception) {}
         }
@@ -806,7 +833,7 @@ class DeskAlarmKeepAliveService : Service() {
         val text = if (quiet) {
             "这段时间不连服务器、不持有唤醒锁，到点自动醒来补发"
         } else {
-            "到点会准时提醒，锁屏也能收到"
+            "正在等待提醒，锁屏通知受系统设置影响"
         }
         return NotificationCompat.Builder(this, CH_RUNNING)
             .setSmallIcon(R.drawable.ic_stat_notify)
@@ -820,6 +847,7 @@ class DeskAlarmKeepAliveService : Service() {
 
     private fun updateNotification() {
         main.post {
+            if (!running || LocalAlarms.enabled(this)) return@post
             try { startForeground(NOTIFICATION_ID, buildRunningNotification()) } catch (_: Exception) {}
         }
     }
@@ -873,6 +901,23 @@ class DeskAlarmKeepAliveService : Service() {
 
         @Volatile
         var INSTANCE: DeskAlarmKeepAliveService? = null
+
+        fun clearSession(c: Context) {
+            if (LocalAlarms.enabled(c)) return
+            INSTANCE?.let {
+                it.running = false
+                it.dropSocket()
+            }
+            // 即使服务已被系统回收，也要撤掉旧唤醒任务和凭据，不能只 stopService。
+            val saved = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_TOKEN).remove(KEY_BASE).remove(KEY_QUIET_START).remove(KEY_QUIET_END)
+                .remove("takeoverId").remove("takeoverText").commit()
+            TakeoverRoute.clear(c)
+            cancelAllAlarms(c)
+            c.stopService(Intent(c, DeskAlarmKeepAliveService::class.java))
+            c.getSystemService(NotificationManager::class.java).cancelAll()
+            check(saved) { "未能清除上次登录信息" }
+        }
 
         /** 切入本地模式时无条件清理在线保活服务的残留闹钟（即使服务已被系统回收）。 */
         fun cancelAllAlarms(c: Context) {

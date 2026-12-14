@@ -14,13 +14,20 @@ import java.util.Calendar
 
 class LocalAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        LocalAlarms.fire(context)
+        try {
+            LocalAlarms.fire(context)
+        } catch (_: Exception) {
+            // 锁屏时 WebView 不可用；保留计划，回到前台重排后告知用户。
+            LocalAlarms.recordFailure(context)
+        }
     }
 }
 
 object LocalAlarms {
     private const val MODE = "localMode"
     private const val PLAN = "localPlan"
+    private const val FAILED = "localAlarmFailed"
+    fun recordFailure(c: Context) = prefs(c).edit().putBoolean(FAILED, true).apply()
     private const val SILENT = "localSilent"
     private const val NOTIFICATION = 31001
     private fun prefs(c: Context) = c.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
@@ -37,7 +44,7 @@ object LocalAlarms {
                 .remove(DeskAlarmKeepAliveService.KEY_BASE)
                 .remove("takeoverId").remove("takeoverText")
         } else {
-            edit.remove(PLAN)
+            edit.remove(PLAN).remove(FAILED)
         }
         // 先同步落盘模式开关，再停服务与清理残留闹钟，避免运行中的服务仍按旧模式重建闹钟
         check(edit.commit())
@@ -51,7 +58,7 @@ object LocalAlarms {
     }
 
     @Synchronized
-    fun replace(c: Context, args: PlanArgs) {
+    fun replace(c: Context, args: PlanArgs): Boolean {
         check(enabled(c))
         val plan = JSONArray(args.plan)
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -60,6 +67,9 @@ object LocalAlarms {
         check(prefs(c).edit().putString(PLAN, args.plan).putBoolean(SILENT, args.silent)
             .putInt("localQuietStart", args.quietStart).putInt("localQuietEnd", args.quietEnd).commit())
         schedule(c, plan)
+        val recovered = prefs(c).getBoolean(FAILED, false)
+        if (recovered) prefs(c).edit().remove(FAILED).apply()
+        return recovered
     }
 
     private fun schedule(c: Context, plan: JSONArray) {
@@ -87,7 +97,8 @@ object LocalAlarms {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
             }
         } catch (_: Exception) {
-            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op) } catch (_: Exception) {}
+            // 降级仍失败必须让插件拒绝请求，否则前台会错误地清除重试标记。
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, op)
         }
     }
 

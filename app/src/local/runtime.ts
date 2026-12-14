@@ -37,7 +37,8 @@ export async function loadLocal(android: boolean, error: (s: string) => void) {
 }
 let planRetryAfter = 0;
 let planFailCount = 0;
-let lastPlanErrorAt = 0;
+let planWarning = false;
+let planStatus: ((failed: boolean) => void) | undefined;
 
 function resetPlanBackoff() {
   planRetryAfter = 0;
@@ -49,7 +50,7 @@ async function updatePlan() {
   const now = Date.now();
   if (now < planRetryAfter) return;
   try {
-    await invoke('plugin:push|schedule', {
+    const result = await invoke<{ recovered?: boolean } | null>('plugin:push|schedule', {
       plan: JSON.stringify(alarmPlan(state, now)),
       silent: state.meta.settings.sound === 'none',
       quietStart: state.meta.settings.quietStartMin,
@@ -57,14 +58,18 @@ async function updatePlan() {
     });
     dirtyPlan = false;
     resetPlanBackoff();
+    if (planWarning) planStatus?.(false);
+    planWarning = false;
+    if (result?.recovered) report('上次后台闹钟设置失败，已重新安排提醒');
   } catch {
     planFailCount += 1;
     const delays = [5000, 30000, 300000];
     const wait = delays[Math.min(planFailCount - 1, delays.length - 1)];
     planRetryAfter = now + wait;
-    if (now - lastPlanErrorAt >= 30000) {
-      lastPlanErrorAt = now;
-      report('系统闹钟设置失败，将稍后重试。请检查通知与闹钟权限');
+    if (!planWarning) {
+      planWarning = true;
+      planStatus?.(true);
+      report('数据已保存在本机，系统闹钟设置失败。保持应用打开会自动重试');
     }
   }
 }
@@ -88,7 +93,8 @@ export async function localRequest<T>(path: string, init: RequestInit): Promise<
     return structuredClone(result) as T;
   });
 }
-export function startLocal(deliver: (m: ServerMessage) => void) {
+export function startLocal(deliver: (m: ServerMessage) => void, onPlanStatus?: (failed: boolean) => void) {
+  planStatus = onPlanStatus;
   let running = false,
     resume = true,
     last = Date.now(),

@@ -117,9 +117,12 @@ function esc(s: string): string {
   ));
 }
 
-function notify(title: string, body: string) {
-  if (!hasTauri()) return;
-  void invoke('ping', { title, body, sound: loadConfig().settings.sound }).catch(() => {});
+async function notify(title: string, body: string): Promise<boolean> {
+  if (!hasTauri()) return false;
+  try {
+    await invoke('ping', { title, body, sound: loadConfig().settings.sound });
+    return true;
+  } catch { return false; }
 }
 
 let toastTimer: number | null = null;
@@ -1098,12 +1101,12 @@ function openServerSheet() {
     probe.className = `probe ${r.ok ? 'ok' : 'bad'}`;
     if (r.ok) saveConfig({ serverSkewMs: r.skewMs });
   });
-  dlg.querySelector('#srv-save')!.addEventListener('click', () => {
+  dlg.querySelector('#srv-save')!.addEventListener('click', async () => {
     const norm = normalizeBaseUrl(url.value);
     if (!norm) { probe.textContent = '地址格式不对'; probe.className = 'probe bad'; return; }
     if (norm === loadConfig().baseUrl) { close(); return; }
+    if (!await stopMobileSession()) return;
     switchServer(norm);
-    rt?.close();
     location.reload();
   });
 }
@@ -1153,7 +1156,7 @@ function renderSettings() {
     <div class="set-group">
       <h3>关于与自检</h3>
       <button type="button" class="btn tonal block" id="open-about">关于 / 检查更新</button>
-      <button type="button" class="btn ghost block" id="ping" style="margin-top:10px">测试通知（确认锁屏能响）</button>
+      <button type="button" class="btn ghost block" id="ping" style="margin-top:10px">发送测试通知</button>
       <button type="button" class="btn danger block" id="logout" style="margin-top:10px">退出登录</button>
     </div>
   </div>`;
@@ -1195,7 +1198,10 @@ function renderSettings() {
     renderSettings();
   });
   document.getElementById('open-about')!.onclick = () => openAbout();
-  document.getElementById('ping')!.onclick = () => { notify('试响', '如果你看到这条通知，说明手机通知正常'); toast('已发测试通知'); };
+  document.getElementById('ping')!.onclick = async () => {
+    const requested = await notify('测试通知', '仅测试普通通知，不验证锁屏提醒。');
+    toast(requested ? '已请求发送普通通知，不代表锁屏提醒可用' : '未能请求发送通知，请检查通知权限');
+  };
   if (isLocal()) document.getElementById('logout')!.remove();
   else document.getElementById('logout')!.onclick = async () => {
     const ok = await openConfirmDialog({
@@ -1205,9 +1211,9 @@ function renderSettings() {
       danger: true,
     });
     if (!ok) return;
-    // 退出登录要真的停掉常驻服务，否则它会拿着旧 token 一直重试
-    try { await invoke('plugin:push|stop'); } catch { /* 没有插件不影响退出 */ }
-    rt?.close(); clearToken(); location.reload();
+    if (!await stopMobileSession()) return;
+    clearToken();
+    location.reload();
   };
 }
 
@@ -1321,6 +1327,24 @@ async function refresh() {
   } catch { /* 静默 */ }
 }
 
+let startingPush: Promise<boolean> | undefined;
+
+async function stopMobileSession(): Promise<boolean> {
+  // 等正在启动的插件落盘，避免退出后旧凭据又被写回。
+  if (hasTauri() && !isLocal()) {
+    await startingPush;
+    try { await invoke('plugin:push|stop'); }
+    catch {
+      toast('旧账号的提醒未能停止，请重试');
+      return false;
+    }
+  }
+  nativePush = false;
+  rt?.close();
+  rt = null;
+  return true;
+}
+
 async function startNativePush(): Promise<boolean> {
   if (!hasTauri()) return false;
   const cfg = loadConfig();
@@ -1341,7 +1365,7 @@ function connect() {
 
 /* ------------------------------------------------------------ 登录 / 初始化 */
 
-function renderAuth(needed: boolean) {
+function renderAuth(needed: boolean, verifySetup = false) {
   const host = document.getElementById('app')!;
   const cfg = loadConfig();
   host.innerHTML = `
@@ -1377,9 +1401,18 @@ function renderAuth(needed: boolean) {
     if (!norm) { probeEl.textContent = '地址格式不对，需要 http:// 或 https:// 开头'; probeEl.className = 'probe bad'; return false; }
     probeEl.textContent = '测试中…'; probeEl.className = 'probe';
     const r = await probeServer(norm);
-    probeEl.textContent = r.ok ? `已连上（时钟差 ${Math.round(r.skewMs)} ms），可以登录` : r.reason;
+    probeEl.textContent = r.ok ? `已连上（时钟差 ${Math.round(r.skewMs)} ms）` : r.reason;
     probeEl.className = 'probe ' + (r.ok ? 'ok' : 'bad');
-    if (r.ok) saveConfig({ serverSkewMs: r.skewMs });
+    if (r.ok && norm === loadConfig().baseUrl) {
+      saveConfig({ serverSkewMs: r.skewMs });
+      try {
+        const status = await api.setupStatus();
+        if (status.needed !== needed) renderAuth(status.needed);
+      } catch {
+        probeEl.textContent = '无法读取服务端初始化状态，请稍后重试';
+        probeEl.className = 'probe bad';
+      }
+    }
     return r.ok;
   };
   document.getElementById('test-conn')!.onclick = () => { void testConn(); };
@@ -1398,9 +1431,16 @@ function renderAuth(needed: boolean) {
     probeEl.textContent = pr.ok ? '已连上' : pr.reason;
     probeEl.className = 'probe ' + (pr.ok ? 'ok' : 'bad');
     if (!pr.ok) return;
-    if (cfg.baseUrl !== norm) switchServer(norm);
+    if (loadConfig().baseUrl !== norm) {
+      if (!await stopMobileSession()) return;
+      switchServer(norm);
+    }
     saveConfig({ deviceName, serverSkewMs: pr.skewMs });
     try {
+      if (verifySetup || cfg.baseUrl !== norm) {
+        const status = await api.setupStatus();
+        if (status.needed !== needed) { renderAuth(status.needed); return; }
+      }
       if (needed) {
         const confirm = (document.getElementById('confirm') as HTMLInputElement).value;
         if (confirm !== password) { err.textContent = '两次密码不一致'; return; }
@@ -1440,10 +1480,16 @@ function boot() {
   };
 
   setView('today');
-  if (isLocal()) startLocal(onRealtime);
-  else {
+  if (isLocal()) {
+    startLocal(onRealtime, (failed) => {
+      const conn = document.getElementById('conn')!;
+      conn.textContent = failed ? '提醒待重试' : '本地使用';
+      conn.setAttribute('aria-label', failed ? '系统闹钟设置失败，等待重试。打开本地设置' : '本地设置');
+    });
+  } else {
     connect();
-    void startNativePush().then((ok) => { nativePush = ok; });
+    startingPush = startNativePush();
+    void startingPush.then((ok) => { nativePush = ok; });
   }
   void refresh();
   void consumeNativeTakeover();
@@ -1479,7 +1525,11 @@ function boot() {
   tick();
 }
 
-onUnauthorized(() => { rt?.close(); location.reload(); });
+onUnauthorized(async () => {
+  rt?.close();
+  await stopMobileSession();
+  location.reload();
+});
 
 document.addEventListener('click', (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-go]');
@@ -1494,11 +1544,13 @@ document.addEventListener('click', (ev) => {
   if (isLocal()) { boot(); return; }
   const cfg = loadConfig();
   if (!cfg.token) {
+    if (!cfg.baseUrl) { renderAuth(false, true); return; }
     try {
       const s = await api.setupStatus();
       renderAuth(s.needed);
     } catch {
-      renderAuth(true);
+      renderAuth(false, true);
+      document.getElementById('err')!.textContent = '无法读取服务端状态，请检查地址后重新测试连接';
     }
     return;
   }

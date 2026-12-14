@@ -64,8 +64,9 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
   fun schedule(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(PlanArgs::class.java)
-      LocalAlarms.replace(activity, args)
-      invoke.resolve()
+      val result = JSObject()
+      result.put("recovered", LocalAlarms.replace(activity, args))
+      invoke.resolve(result)
     } catch (ex: Exception) { invoke.reject(ex.message ?: "本地提醒排程失败") }
   }
 
@@ -80,7 +81,10 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
       check(!LocalAlarms.enabled(activity))
       val prefs = activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
       if (prefs.getString(DeskAlarmKeepAliveService.KEY_BASE, null) != args.baseUrl ||
-          prefs.getString(DeskAlarmKeepAliveService.KEY_TOKEN, null) != args.token) clearRoutes()
+          prefs.getString(DeskAlarmKeepAliveService.KEY_TOKEN, null) != args.token) {
+        if (prefs.contains(DeskAlarmKeepAliveService.KEY_TOKEN)) DeskAlarmKeepAliveService.clearSession(activity)
+        clearRoutes()
+      }
       // 先同步落盘凭据，再启动前台服务，避免服务冷启动 onStartCommand 读不到凭据导致 WS 空转
       check(
         prefs.edit()
@@ -94,7 +98,7 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
       } else {
         activity.startService(intent)
       }
-      DeskAlarmKeepAliveService.INSTANCE?.applyConfig(args.baseUrl, args.token)
+      DeskAlarmKeepAliveService.INSTANCE?.applyConfig()
       invoke.resolve()
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "启动推送失败")
@@ -104,8 +108,8 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
   @Command
   fun stop(invoke: Invoke) {
     try {
-      activity.stopService(Intent(activity, DeskAlarmKeepAliveService::class.java))
-      clearRoutes()
+      DeskAlarmKeepAliveService.clearSession(activity)
+      activity.runOnUiThread { (activity as? MainActivity)?.resetTakeover() }
       invoke.resolve()
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "停止推送失败")
