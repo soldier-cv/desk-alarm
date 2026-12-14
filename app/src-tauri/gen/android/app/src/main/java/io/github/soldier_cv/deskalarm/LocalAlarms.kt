@@ -33,7 +33,10 @@ object LocalAlarms {
         val changed = enabled(c) != local
         val edit = prefs(c).edit().putBoolean(MODE, local)
         if (local) {
-            edit.remove(DeskAlarmKeepAliveService.KEY_TOKEN).remove(DeskAlarmKeepAliveService.KEY_BASE)
+            edit.remove(DeskAlarmKeepAliveService.KEY_TOKEN)
+                .remove(DeskAlarmKeepAliveService.KEY_BASE)
+                .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
+                .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT)
         } else {
             edit.remove(PLAN)
         }

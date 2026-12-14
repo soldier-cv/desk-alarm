@@ -6441,10 +6441,16 @@
           "markdownDescription": "Denies the restart command without any pre-configured scope."
         },
         {
-          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-stop`\n- `allow-set-local`\n- `allow-schedule`",
+          "description": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-stop`\n- `allow-set-local`\n- `allow-schedule`\n- `allow-takeover`\n- `allow-finish-takeover`",
           "type": "string",
           "const": "push:default",
-          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-stop`\n- `allow-set-local`\n- `allow-schedule`"
+          "markdownDescription": "Default plugin permissions.\n#### This default permission set includes:\n\n- `allow-start`\n- `allow-stop`\n- `allow-set-local`\n- `allow-schedule`\n- `allow-takeover`\n- `allow-finish-takeover`"
+        },
+        {
+          "description": "Enables the finish_takeover command without any pre-configured scope.",
+          "type": "string",
+          "const": "push:allow-finish-takeover",
+          "markdownDescription": "Enables the finish_takeover command without any pre-configured scope."
         },
         {
           "description": "Enables the schedule command without any pre-configured scope.",
@@ -6471,6 +6477,18 @@
           "markdownDescription": "Enables the stop command without any pre-configured scope."
         },
         {
+          "description": "Enables the takeover command without any pre-configured scope.",
+          "type": "string",
+          "const": "push:allow-takeover",
+          "markdownDescription": "Enables the takeover command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the finish_takeover command without any pre-configured scope.",
+          "type": "string",
+          "const": "push:deny-finish-takeover",
+          "markdownDescription": "Denies the finish_takeover command without any pre-configured scope."
+        },
+        {
           "description": "Denies the schedule command without any pre-configured scope.",
           "type": "string",
           "const": "push:deny-schedule",
@@ -6493,6 +6511,12 @@
           "type": "string",
           "const": "push:deny-stop",
           "markdownDescription": "Denies the stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the takeover command without any pre-configured scope.",
+          "type": "string",
+          "const": "push:deny-takeover",
+          "markdownDescription": "Denies the takeover command without any pre-configured scope."
         },
         {
           "description": "This permission set configures which kind of\nupdater functions are exposed to the frontend.\n\n#### Granted Permissions\n\nThe full workflow from checking for updates to installing them\nis enabled.\n\n\n#### This default permission set includes:\n\n- `allow-check`\n- `allow-download`\n- `allow-install`\n- `allow-download-and-install`",

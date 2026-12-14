@@ -510,11 +510,26 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 }
 .mt-warn {
   flex: none;
-  padding: calc(env(safe-area-inset-top) + 14px) 18px 14px;
+  padding: calc(env(safe-area-inset-top) + 10px) 14px 10px;
   background: var(--warn-bg); color: var(--warn-on);
   border-bottom: 3px solid var(--warn-bg-deep);
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; gap: 10px;
   font-weight: 700; font-size: 14px; letter-spacing: .04em;
+}
+/* 警示条整条滚动，与桌面接管窗一致；副本按宽度补足（见 mobile.ts），位移一个副本即无缝循环 */
+.mt-warn-track { flex: 1; min-width: 0; overflow: hidden; position: relative; }
+.mt-warn-run { display: flex; width: max-content; animation: mt-warn-slide var(--mt-warn-dur, 14s) linear infinite; }
+.mt-warn-copy {
+  flex: none; display: flex; align-items: center; gap: 18px; padding-right: 18px;
+  font: 700 20px/1 var(--mono); letter-spacing: .1em; white-space: nowrap;
+  text-shadow: 0 2px 0 var(--warn-shadow);
+}
+.mt-warn-copy i { font-style: normal; opacity: .62; }
+.mt-warn-copy svg { flex: none; }
+.mt-warn-count { flex: none; font-size: 11px; letter-spacing: 0; }
+@keyframes mt-warn-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-100% / var(--mt-warn-n, 2))); }
 }
 .mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 20px 16px; }
 .mt-clock { font-family: var(--mono); font-size: 40px; font-weight: 700; line-height: 1; color: var(--md-primary); }
@@ -539,6 +554,8 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 
 @media (prefers-reduced-motion: reduce) {
   .udot.due { animation: none !important; }
+  /* 警示条是强提醒主信号，跟桌面一致：减少动态效果也继续滚 */
+  .mt-warn-run { animation: mt-warn-slide var(--mt-warn-dur, 14s) linear infinite !important; }
 }
 
 .tag[class*="delay-"] { display: block; margin-top: 6px; color: var(--md-on-surface-variant); font-size: 12px; }

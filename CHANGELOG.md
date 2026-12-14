@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
-- 精简页面说明和空状态，列表移除左侧色条与渐变，修复桌面勾选步骤后详情计数未刷新的问题。
-
+### Added
 - 桌面和移动端在本地及联网模式记录改期历史，展示原计划准时率和反复延期事项，支持直接完成下一步。
+- Android 联网模式强提醒支持全屏抢前台：收到 L4 强提醒时，常驻服务通过 `USE_FULL_SCREEN_INTENT` 高优闹钟通知（并配合已放行 ROM 的后台拉起）唤醒亮屏并越过锁屏打开 `MainActivity`，直接进入带无缝滚动警示条的全屏接管模态；处理完毕后自动归还锁屏/亮屏标志。Android 14+ 需允许「全屏通知」，国产 ROM 解锁态抢前台需放行「后台弹出界面」，未放行时退化为常驻通知。设计见 `docs/android.md`。
+
+### Changed
+- 精简页面说明和空状态，列表移除左侧色条与渐变。
+
+### Fixed
+- 修复桌面勾选步骤后详情计数未刷新的问题。
+- Android 原生保活服务同步处理 `pursuit.stepped`，别处完成一步后同步撤掉后台通知与待接管状态。
 
 ## [v2.6.1] - 2026-12-13
 

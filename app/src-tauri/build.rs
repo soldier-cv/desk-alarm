@@ -12,7 +12,14 @@ fn main() {
         .plugin(
             "push",
             tauri_build::InlinedPlugin::new()
-                .commands(&["start", "stop", "set_local", "schedule"])
+                .commands(&[
+                    "start",
+                    "stop",
+                    "set_local",
+                    "schedule",
+                    "takeover",
+                    "finish_takeover",
+                ])
                 .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
         );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

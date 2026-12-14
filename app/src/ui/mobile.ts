@@ -50,6 +50,7 @@ const mobileTakeoverQueue: Pursuit[] = [];
 function showNextMobileTakeover() {
   if (!mobileTakeoverQueue.length) {
     document.getElementById('m-takeover')?.remove();
+    if (hasTauri()) void invoke('plugin:push|finish_takeover').catch(() => {});
     return;
   }
   showMobileTakeover(mobileTakeoverQueue[0], mobileTakeoverQueue.length);
@@ -60,6 +61,34 @@ function removeMobileTakeover(id: string) {
   if (i < 0) return;
   mobileTakeoverQueue.splice(i, 1);
   showNextMobileTakeover();
+}
+
+async function consumeNativeTakeover() {
+  if (!hasTauri() || isLocal()) return;
+  let consumed = false;
+  let enqueued = false;
+  try {
+    const pending = await invoke<{ id: string; text: string } | null>('plugin:push|takeover');
+    if (!pending?.id) return;
+    consumed = true;
+    let p: Pursuit | null = findPursuit(pending.id) ?? null;
+    if (!p) {
+      const list = await api.allPursuits();
+      p = list.find((x) => x.id === pending.id) ?? null;
+    }
+    if (!p || p.status !== 'active' || (p.dueAt !== null && p.dueAt > serverNow() + 60_000)) return;
+    const idx = mobileTakeoverQueue.findIndex((x) => x.id === p.id);
+    if (idx >= 0) mobileTakeoverQueue[idx] = p;
+    else mobileTakeoverQueue.push(p);
+    enqueued = true;
+    showNextMobileTakeover();
+  } catch { /* 插件未就绪或网络暂断时忽略，WS 仍会补发全量 */ }
+  finally {
+    // 消费了待接管条目但未入队（如别处已处理/改期/网络失败）时归还锁屏标志，避免残留
+    if (consumed && !enqueued && !mobileTakeoverQueue.length) {
+      void invoke('plugin:push|finish_takeover').catch(() => {});
+    }
+  }
 }
 
 const control = new FollowupController({
@@ -978,6 +1007,25 @@ async function mobileClone(id: string) {
   }
 }
 
+const mobileWarnCopy = `<span>${ICO.alert(20)}</span><span>WARNING</span><i>///</i><span>强提醒到点，必须处理</span><i>///</i>`;
+const MOBILE_WARN_SPEED = 120;
+
+function fillMobileWarn() {
+  const run = document.querySelector<HTMLElement>('#m-takeover .mt-warn-run');
+  if (!run) return;
+  const copy = run.firstElementChild as HTMLElement;
+  const unit = copy.getBoundingClientRect().width;
+  if (!unit) return;
+  const trackW = run.parentElement!.getBoundingClientRect().width;
+  const need = Math.max(2, Math.ceil(trackW / unit) + 1);
+  while (run.children.length < need) run.appendChild(copy.cloneNode(true));
+  while (run.children.length > need) run.lastElementChild!.remove();
+  run.style.setProperty('--mt-warn-n', String(need));
+  run.style.setProperty('--mt-warn-dur', `${unit / MOBILE_WARN_SPEED}s`);
+}
+window.addEventListener('resize', fillMobileWarn);
+document.fonts?.ready.then(fillMobileWarn);
+
 function showMobileTakeover(p: Pursuit, total: number) {
   document.getElementById('m-takeover')?.remove();
   const host = document.createElement('div');
@@ -988,8 +1036,8 @@ function showMobileTakeover(p: Pursuit, total: number) {
   const overdueHint = p.dueAt !== null && p.dueAt < serverNow() ? `已逾期 ${lateBy(p.dueAt)} · ` : '';
   host.innerHTML = `
     <div class="mt-warn">
-      <span>${ICO.alert(18)} 强提醒到点</span>
-      <span>${total > 1 ? `1 / ${total} 条，逐条处理` : '必须处理'}</span>
+      <div class="mt-warn-track"><div class="mt-warn-run"><span class="mt-warn-copy">${mobileWarnCopy}</span></div></div>
+      <span class="mt-warn-count">${total > 1 ? `1 / ${total} 条，逐条处理` : '必须处理'}</span>
     </div>
     <div class="mt-body">
       <div class="mt-clock">${hhmm(at)}</div>
@@ -1007,6 +1055,7 @@ function showMobileTakeover(p: Pursuit, total: number) {
       <button type="button" class="btn danger block" data-follow="archive" data-id="${esc(p.id)}">归档</button>
     </div>`;
   document.body.appendChild(host);
+  fillMobileWarn();
   bindFollowButtons(host);
 }
 
@@ -1398,6 +1447,7 @@ function boot() {
     void startNativePush().then((ok) => { nativePush = ok; });
   }
   void refresh();
+  void consumeNativeTakeover();
 
   // 后台交给原生常驻服务，前台连接在页面隐藏时让出；没有原生服务时保持连接
   document.addEventListener('visibilitychange', () => {
@@ -1407,8 +1457,10 @@ function boot() {
       if (!isLocal() && !rt) connect();
       void refresh();
       if (proximityTimer === null) tick();
+      void consumeNativeTakeover();
     }
   });
+  window.addEventListener('focus', () => { void consumeNativeTakeover(); });
 
   // 只有一小时内到点的条目需要 20 秒重绘，其余降到 60 秒；页面隐藏时整条计时链停掉
   const tick = () => {
