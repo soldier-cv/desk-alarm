@@ -2170,19 +2170,22 @@ function wireEvents() {
   listen<{ pursuitId: string; url: string }>('takeover:open-url', async (ev) => {
     quiet('open_external', { url: ev.payload.url });
   });
-  listen<{ text: string; dueAt: number | null; kind: string; strength: ReminderStrength }>(
+  let lastCaptureId: string | undefined;
+  listen<{ requestId: string; text: string; dueAt: number | null; kind: string; strength: ReminderStrength }>(
     'capture:submit', async (ev) => {
-      const { text, dueAt, kind, strength } = ev.payload;
+      const { requestId, text, dueAt, kind, strength } = ev.payload;
+      if (!requestId || requestId === lastCaptureId) return;
+      lastCaptureId = requestId;
       try {
         await api.create({
           text, kind: kind as 'text' | 'link' | 'path', dueAt, strength,
           url: kind === 'link' ? text : null,
           path: kind === 'path' ? text : null,
         });
-        send('capture:result', { ok: true });
+        send('capture:result', { requestId, ok: true });
         void refresh();
       } catch (err) {
-        send('capture:result', { ok: false, message: err instanceof Error ? err.message : '保存失败' });
+        send('capture:result', { requestId, ok: false, message: err instanceof Error ? err.message : '保存失败' });
       }
     },
   );

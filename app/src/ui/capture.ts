@@ -26,6 +26,10 @@ let picked: Parsed = parseInput('');
 let strength: ReminderStrength = 'weak';
 let savedTimer: number | null = null;
 
+type CaptureResult = { requestId: string; ok: boolean; message?: string };
+let pending: { requestId: string; raw: string; timer: number } | null = null;
+let resultReady: Promise<unknown> | undefined;
+
 function esc(s: string): string {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
@@ -77,25 +81,58 @@ input.addEventListener('input', () => {
 
 strSeg.addEventListener('click', (ev) => {
   const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-strength]');
-  if (!b) return;
+  if (!b || pending) return;
   strength = b.dataset.strength as ReminderStrength;
   renderParse(input.value);
   input.focus();
 });
 
-async function submit() {
-  const text = input.value.trim();
-  if (!text) return;
-  await emit('capture:submit', {
-    text,
-    dueAt: picked.remindAt,
-    kind: picked.kind,
-    strength,
-  });
-  input.value = '';
-  strength = 'weak';
-  renderParse('');
+function setSaving(busy: boolean) {
+  input.readOnly = busy;
+  qGo.disabled = busy;
+  qGo.textContent = busy ? '保存中' : '记一条';
+  strSeg.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
+}
+
+function finish({ requestId, ok, message }: CaptureResult) {
+  if (!pending || pending.requestId !== requestId) return;
+  const { raw, timer } = pending;
+  clearTimeout(timer);
+  pending = null;
+  setSaving(false);
+  if (input.value !== raw) return;
+  if (ok) {
+    input.value = '';
+    strength = 'weak';
+    renderParse('');
+  } else {
+    // 窗口可能已失焦隐藏，重开时仍须能看见未确认的结果。
+    parse.textContent = message || '保存失败，草稿已保留';
+  }
+  showResult(ok, message);
   input.focus();
+}
+
+async function submit() {
+  const raw = input.value;
+  const text = raw.trim();
+  if (!text || pending) return;
+  const requestId = crypto.randomUUID();
+  const payload = { requestId, text, dueAt: picked.remindAt, kind: picked.kind, strength };
+  const timer = window.setTimeout(() => {
+    finish({ requestId, ok: false, message: '未收到保存结果，请先核对待办列表再重试' });
+  }, 20_000);
+  pending = { requestId, raw, timer };
+  setSaving(true);
+  try {
+    // emit 只确认事件已发送，先注册回执再派发，避免漏接本地模式的快速响应。
+    resultReady ??= listen<CaptureResult>('capture:result', ({ payload }) => finish(payload))
+      .catch((err) => { resultReady = undefined; throw err; });
+    await resultReady;
+    if (pending?.requestId === requestId) await emit('capture:submit', payload);
+  } catch {
+    finish({ requestId, ok: false, message: '无法发送到主窗口，草稿已保留' });
+  }
 }
 
 qGo.addEventListener('click', () => void submit());
@@ -104,14 +141,17 @@ document.addEventListener('keydown', async (ev) => {
   if (ev.isComposing) return;
   if (ev.altKey && ev.key.toLowerCase() === 's') {
     ev.preventDefault();
+    if (pending) return;
     strength = strength === 'strong' ? 'weak' : 'strong';
     renderParse(input.value);
     return;
   }
   if (ev.key === 'Escape') {
-    input.value = '';
-    strength = 'weak';
-    renderParse('');
+    if (!pending) {
+      input.value = '';
+      strength = 'weak';
+      renderParse('');
+    }
     if (savedTimer !== null) clearTimeout(savedTimer);
     saved.classList.remove('on');
     saved.hidden = true;
@@ -125,12 +165,7 @@ document.addEventListener('keydown', async (ev) => {
   await submit();
 });
 
-listen<{ ok: boolean; message?: string }>('capture:result', (ev) => {
-  showResult(ev.payload.ok, ev.payload.message);
-});
-
 listen('capture:focus', () => {
-  renderParse(input.value);
   input.focus();
   input.select();
 });
