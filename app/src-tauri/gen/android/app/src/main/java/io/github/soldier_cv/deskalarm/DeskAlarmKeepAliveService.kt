@@ -93,6 +93,8 @@ class DeskAlarmKeepAliveService : Service() {
         INSTANCE = this
         running = true
         val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // 删除旧版全局单槽，升级后不再持久化接管正文。
+        sp.edit().remove("takeoverId").remove("takeoverText").apply()
         quietStartMin = sp.getInt(KEY_QUIET_START, quietStartMin)
         quietEndMin = sp.getInt(KEY_QUIET_END, quietEndMin)
         appForeground = APP_FOREGROUND
@@ -398,7 +400,9 @@ class DeskAlarmKeepAliveService : Service() {
             "pursuit.updated" -> {
                 // 改到未来或取消时间的，之前那条通知就该撤了
                 val p = msg.optJSONObject("pursuit") ?: return
-                if (p.isNull("dueAt") || p.optLong("dueAt", 0L) > System.currentTimeMillis()) {
+                if (p.isNull("dueAt") || p.optLong("dueAt", 0L) > System.currentTimeMillis() ||
+                    p.optString("status") != "active" ||
+                    (p.optString("strength") != "strong" && TakeoverRoute.has(this, p.optString("id")))) {
                     cancel(p.optString("id"))
                 }
             }
@@ -474,9 +478,7 @@ class DeskAlarmKeepAliveService : Service() {
         val reason = msg.optString("reason")
         if (!markReason(id, reason)) return
         val takeover = level == 4 && !appForeground
-        if (takeover) saveTakeover(id, text)
         post(id, text, reason, level, fullScreen = takeover)
-        if (takeover) launchTakeover()
     }
 
     /** 醒来补发服务端算好的逾期：强提醒逐条响，弱提醒 3 小时内只汇总一次。 */
@@ -496,10 +498,7 @@ class DeskAlarmKeepAliveService : Service() {
             if (p.optInt("level", 2) >= 4) {
                 if (markReason(id, reason)) {
                     val triggerTakeover = !appForeground && !launchedTakeover
-                    if (triggerTakeover) {
-                        saveTakeover(id, text)
-                        launchedTakeover = true
-                    }
+                    if (triggerTakeover) launchedTakeover = true
                     post(id, text, reason, 4, fullScreen = triggerTakeover)
                 }
             } else {
@@ -511,7 +510,6 @@ class DeskAlarmKeepAliveService : Service() {
                 }
             }
         }
-        if (launchedTakeover && !appForeground) launchTakeover()
         if (weakCount > 0 && now - lastWeakDigestAt >= WEAK_DIGEST_MS) {
             postWeakDigest(weakCount, oldestWeak, weakSample)
         }
@@ -672,32 +670,6 @@ class DeskAlarmKeepAliveService : Service() {
         )
     }
 
-    private fun takeoverIntent(): Intent =
-        Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_TAKEOVER, true)
-        }
-
-    private fun takeoverPendingIntent(): PendingIntent =
-        PendingIntent.getActivity(
-            this, REQ_TAKEOVER, takeoverIntent(),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-    private fun saveTakeover(pursuitId: String, text: String) {
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_TAKEOVER_ID, pursuitId)
-            .putString(KEY_TAKEOVER_TEXT, text)
-            .apply()
-    }
-
-    // FullScreenIntent 负责锁屏/熄屏拉起；此处为已放行后台弹出的 ROM 做解锁态补拉
-    private fun launchTakeover() {
-        main.post {
-            try { startActivity(takeoverIntent()) } catch (_: Exception) {}
-        }
-    }
-
     private fun overdueLabel(dueAtMs: Long): String {
         val min = ((System.currentTimeMillis() - dueAtMs).coerceAtLeast(0L)) / 60_000L
         if (min < 1L) return "片刻"
@@ -709,13 +681,18 @@ class DeskAlarmKeepAliveService : Service() {
 
     private fun post(pursuitId: String, text: String, reason: String, level: Int, fullScreen: Boolean = false) {
         val nid = notifyId(pursuitId)
-        main.post {
+        main.post publish@{
+            if (!running || LocalAlarms.enabled(this)) return@publish
+            val launch = if (level == 4) TakeoverRoute.create(this, pursuitId) else null
+            val content = if (launch == null) openIntent() else PendingIntent.getActivity(
+                this, REQ_TAKEOVER, launch, PendingIntent.FLAG_IMMUTABLE,
+            )
             val channel = if (level == 4) CH_STRONG else CH_WEAK
             val builder = NotificationCompat.Builder(this, channel)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle(text)
                 .setContentText(reason)
-                .setContentIntent(if (level == 4) takeoverPendingIntent() else openIntent())
+                .setContentIntent(content)
                 .setAutoCancel(level != 4)
                 .setOngoing(level == 4)
             if (level == 4) {
@@ -723,9 +700,13 @@ class DeskAlarmKeepAliveService : Service() {
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                if (fullScreen) builder.setFullScreenIntent(takeoverPendingIntent(), true)
+                if (fullScreen) builder.setFullScreenIntent(content, true)
             }
             try { nm.notify(nid, builder.build()) } catch (_: Exception) {}
+            // 后台弹出已放行的 ROM 可补拉；与全屏通知和点击复用同一条路由。
+            if (launch != null && fullScreen && !appForeground) {
+                try { startActivity(launch) } catch (_: Exception) {}
+            }
         }
     }
 
@@ -760,11 +741,8 @@ class DeskAlarmKeepAliveService : Service() {
     private fun cancel(pursuitId: String) {
         if (pursuitId.isEmpty()) return
         notifiedReason.remove(pursuitId)
-        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (sp.getString(KEY_TAKEOVER_ID, null) == pursuitId) {
-            sp.edit().remove(KEY_TAKEOVER_ID).remove(KEY_TAKEOVER_TEXT).apply()
-        }
         main.post {
+            TakeoverRoute.cancel(this, pursuitId)
             try { nm.cancel(notifyId(pursuitId)) } catch (_: Exception) {}
         }
     }
@@ -841,9 +819,6 @@ class DeskAlarmKeepAliveService : Service() {
         const val PREFS = "deskalarm_push"
         const val KEY_BASE = "baseUrl"
         const val KEY_TOKEN = "token"
-        const val KEY_TAKEOVER_ID = "takeoverId"
-        const val KEY_TAKEOVER_TEXT = "takeoverText"
-        const val EXTRA_TAKEOVER = "io.github.soldier_cv.deskalarm.TAKEOVER"
         private const val KEY_QUIET_START = "quietStartMin"
         private const val KEY_QUIET_END = "quietEndMin"
         private const val CH_RUNNING = "deskalarm_keepalive"

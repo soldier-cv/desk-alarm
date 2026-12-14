@@ -8,7 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { initUpdater, openAbout } from '../about';
 import {
   ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
-  hhmm, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized, parseInput, probeServer, saveConfig,
+  hhmm, inQuietHours, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized, parseInput, probeServer, saveConfig,
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
   advanceStrip, advanceDueLabel,
   FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
@@ -19,6 +19,7 @@ import {
 import { actionsFor } from '../../../shared/types';
 import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-form';
 import { FollowupController } from '../alarm';
+import { canTakeOver, NativeTakeover, type TakeoverTicket } from './native-takeover';
 import { ICO } from '../icons';
 import { applyTheme, loadTheme, saveTheme, THEMES } from '../theme';
 import { openConfirmDialog, openDateTimePicker, openStepsDialog } from '../widgets';
@@ -50,45 +51,39 @@ const mobileTakeoverQueue: Pursuit[] = [];
 function showNextMobileTakeover() {
   if (!mobileTakeoverQueue.length) {
     document.getElementById('m-takeover')?.remove();
-    if (hasTauri()) void invoke('plugin:push|finish_takeover').catch(() => {});
+    nativeTakeover.drained();
     return;
   }
   showMobileTakeover(mobileTakeoverQueue[0], mobileTakeoverQueue.length);
 }
 
 function removeMobileTakeover(id: string) {
+  nativeTakeover.discard(id);
   const i = mobileTakeoverQueue.findIndex(x => x.id === id);
   if (i < 0) return;
   mobileTakeoverQueue.splice(i, 1);
   showNextMobileTakeover();
 }
 
-async function consumeNativeTakeover() {
-  if (!hasTauri() || isLocal()) return;
-  let consumed = false;
-  let enqueued = false;
-  try {
-    const pending = await invoke<{ id: string; text: string } | null>('plugin:push|takeover');
-    if (!pending?.id) return;
-    consumed = true;
-    let p: Pursuit | null = findPursuit(pending.id) ?? null;
-    if (!p) {
-      const list = await api.allPursuits();
-      p = list.find((x) => x.id === pending.id) ?? null;
-    }
-    if (!p || p.status !== 'active' || (p.dueAt !== null && p.dueAt > serverNow() + 60_000)) return;
+const nativeTakeover = new NativeTakeover(
+  () => invoke<TakeoverTicket | null>('plugin:push|takeover'),
+  async () => {
+    const list = await api.allPursuits();
+    if (isLocal() || inQuietHours(loadConfig().settings)) return [];
+    return list;
+  },
+  (p) => {
     const idx = mobileTakeoverQueue.findIndex((x) => x.id === p.id);
-    if (idx >= 0) mobileTakeoverQueue[idx] = p;
-    else mobileTakeoverQueue.push(p);
-    enqueued = true;
+    if (idx >= 0) mobileTakeoverQueue.splice(idx, 1);
+    mobileTakeoverQueue.unshift(p);
     showNextMobileTakeover();
-  } catch { /* 插件未就绪或网络暂断时忽略，WS 仍会补发全量 */ }
-  finally {
-    // 消费了待接管条目但未入队（如别处已处理/改期/网络失败）时归还锁屏标志，避免残留
-    if (consumed && !enqueued && !mobileTakeoverQueue.length) {
-      void invoke('plugin:push|finish_takeover').catch(() => {});
-    }
-  }
+  },
+  (session) => { void invoke('plugin:push|finish_takeover', { session }).catch(() => {}); },
+  serverNow,
+);
+
+function consumeNativeTakeover() {
+  if (hasTauri() && !isLocal()) void nativeTakeover.consume();
 }
 
 const control = new FollowupController({
@@ -1275,7 +1270,11 @@ function onRealtime(msg: ServerMessage) {
     }
     case 'pursuit.created':
     case 'pursuit.updated':
+      if (!canTakeOver(msg.pursuit, serverNow())) removeMobileTakeover(msg.pursuit.id);
+      void refresh();
+      break;
     case 'pursuit.deleted':
+      removeMobileTakeover(msg.pursuitId);
       void refresh();
       break;
     case 'pursuit.followed':
@@ -1460,7 +1459,8 @@ function boot() {
       void consumeNativeTakeover();
     }
   });
-  window.addEventListener('focus', () => { void consumeNativeTakeover(); });
+  window.addEventListener('focus', consumeNativeTakeover);
+  window.addEventListener('native-takeover', consumeNativeTakeover);
 
   // 只有一小时内到点的条目需要 20 秒重绘，其余降到 60 秒；页面隐藏时整条计时链停掉
   const tick = () => {

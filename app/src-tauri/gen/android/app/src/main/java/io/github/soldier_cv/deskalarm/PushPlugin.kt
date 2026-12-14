@@ -3,6 +3,7 @@ package io.github.soldier_cv.deskalarm
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -22,6 +23,9 @@ class PlanArgs {
 }
 
 @InvokeArg
+class FinishTakeoverArgs { lateinit var session: String }
+
+@InvokeArg
 class PushStartArgs {
   lateinit var baseUrl: String
   lateinit var token: String
@@ -33,10 +37,25 @@ class PushStartArgs {
  */
 @TauriPlugin
 class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) {
+  override fun load(webView: WebView) {
+    // singleTask 已在前台时收到新 Intent，不一定有 focus 或 visibilitychange。
+    (activity as? MainActivity)?.onTakeover = {
+      webView.post { webView.evaluateJavascript("window.dispatchEvent(new Event('native-takeover'))", null) }
+    }
+  }
+
+  private fun clearRoutes() {
+    TakeoverRoute.clear(activity)
+    activity.runOnUiThread { (activity as? MainActivity)?.resetTakeover() }
+  }
+
   @Command
   fun setLocal(invoke: Invoke) {
     try {
-      LocalAlarms.change(activity, invoke.parseArgs(ModeArgs::class.java).enabled)
+      val local = invoke.parseArgs(ModeArgs::class.java).enabled
+      val changed = local != LocalAlarms.enabled(activity)
+      LocalAlarms.change(activity, local)
+      if (local || changed) clearRoutes()
       invoke.resolve()
     } catch (ex: Exception) { invoke.reject(ex.message ?: "切换本地提醒失败") }
   }
@@ -59,10 +78,12 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
         return
       }
       check(!LocalAlarms.enabled(activity))
+      val prefs = activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
+      if (prefs.getString(DeskAlarmKeepAliveService.KEY_BASE, null) != args.baseUrl ||
+          prefs.getString(DeskAlarmKeepAliveService.KEY_TOKEN, null) != args.token) clearRoutes()
       // 先同步落盘凭据，再启动前台服务，避免服务冷启动 onStartCommand 读不到凭据导致 WS 空转
       check(
-        activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
-          .edit()
+        prefs.edit()
           .putString(DeskAlarmKeepAliveService.KEY_BASE, args.baseUrl)
           .putString(DeskAlarmKeepAliveService.KEY_TOKEN, args.token)
           .commit()
@@ -84,37 +105,34 @@ class PushPlugin(private val activity: android.app.Activity) : Plugin(activity) 
   fun stop(invoke: Invoke) {
     try {
       activity.stopService(Intent(activity, DeskAlarmKeepAliveService::class.java))
+      clearRoutes()
       invoke.resolve()
     } catch (ex: Exception) {
       invoke.reject(ex.message ?: "停止推送失败")
     }
   }
 
-  /** 取走服务在拉起 Activity 前落下的强提醒条目；一次性消费，WS 仍会补发全量。 */
   @Command
   fun takeover(invoke: Invoke) {
-    val sp = activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE)
-    val id = sp.getString(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID, null)
-    if (id.isNullOrBlank()) {
-      invoke.resolve()
-      return
+    activity.runOnUiThread {
+      val route = (activity as? MainActivity)?.takeTakeover()
+      if (route == null) {
+        invoke.resolve()
+      } else {
+        val ret = JSObject()
+        ret.put("id", route.first)
+        ret.put("session", route.second)
+        invoke.resolve(ret)
+      }
     }
-    val text = sp.getString(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT, null) ?: ""
-    sp.edit().remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
-      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT).apply()
-    val ret = JSObject()
-    ret.put("id", id)
-    ret.put("text", text)
-    invoke.resolve(ret)
   }
 
-  /** 接管队列清空后还掉锁屏/亮屏标志，并清掉可能残留的待处理条目。 */
   @Command
   fun finishTakeover(invoke: Invoke) {
-    (activity as? MainActivity)?.clearTakeoverFlags()
-    activity.getSharedPreferences(DeskAlarmKeepAliveService.PREFS, Context.MODE_PRIVATE).edit()
-      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
-      .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT).apply()
-    invoke.resolve()
+    val ticket = invoke.parseArgs(FinishTakeoverArgs::class.java).session
+    activity.runOnUiThread {
+      (activity as? MainActivity)?.finishTakeover(ticket)
+      invoke.resolve()
+    }
   }
 }

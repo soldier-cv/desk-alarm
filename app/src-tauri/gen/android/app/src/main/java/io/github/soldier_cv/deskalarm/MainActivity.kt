@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
+import java.util.UUID
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,27 +20,59 @@ class MainActivity : TauriActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
     }
-    applyTakeoverFlags(intent)
+    acceptTakeover(intent)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    applyTakeoverFlags(intent)
+    acceptTakeover(intent)
   }
 
-  // 只在强提醒拉起时越过锁屏并亮屏；处理完由 JS 调 plugin:push|finish_takeover 清掉
-  private fun applyTakeoverFlags(intent: Intent?) {
-    if (intent?.getBooleanExtra(DeskAlarmKeepAliveService.EXTRA_TAKEOVER, false) != true) return
+  internal var onTakeover: (() -> Unit)? = null
+  private var session: String? = null
+  private var pending: Intent? = null
+
+  private fun acceptTakeover(intent: Intent?) {
+    if (TakeoverRoute.resolve(this, intent) == null) {
+      resetTakeover()
+      return
+    }
+    val ticket = UUID.randomUUID().toString()
+    session = ticket
+    pending = intent
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-      setShowWhenLocked(true)
       setTurnScreenOn(true)
     }
+    onTakeover?.invoke()
+    // 不越过系统锁屏；即使桥接卡住也归还亮屏标志，保留尚未解锁时的点击目标。
+    window.decorView.postDelayed({
+      if (session == ticket) releaseScreen()
+    }, 15000L)
   }
 
-  fun clearTakeoverFlags() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
-    runOnUiThread {
-      setShowWhenLocked(false)
+  internal fun takeTakeover(): Pair<String, String>? {
+    val launch = pending ?: return null
+    pending = null
+    val id = TakeoverRoute.resolve(this, launch)
+    if (id == null) {
+      resetTakeover()
+      return null
+    }
+    return id to checkNotNull(session)
+  }
+
+  internal fun finishTakeover(ticket: String) {
+    if (session == ticket) resetTakeover()
+  }
+
+  internal fun resetTakeover() {
+    session = null
+    pending = null
+    releaseScreen()
+  }
+
+  private fun releaseScreen() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setTurnScreenOn(false)
     }
   }

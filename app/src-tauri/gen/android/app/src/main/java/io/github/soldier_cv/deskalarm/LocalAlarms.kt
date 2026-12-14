@@ -35,8 +35,7 @@ object LocalAlarms {
         if (local) {
             edit.remove(DeskAlarmKeepAliveService.KEY_TOKEN)
                 .remove(DeskAlarmKeepAliveService.KEY_BASE)
-                .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_ID)
-                .remove(DeskAlarmKeepAliveService.KEY_TAKEOVER_TEXT)
+                .remove("takeoverId").remove("takeoverText")
         } else {
             edit.remove(PLAN)
         }
