@@ -121,6 +121,20 @@ let takeoverTimer: number | null = null;
 let lastWeakDigestAt = 0;
 const lastStrongPingAt = new Map<string, number>();
 
+let leavingAccount = false;
+
+// 子窗口是常驻 WebView。主窗重载前先释放置顶接管，避免旧提醒卡在登录页上方。
+async function reloadAfterAccountChange() {
+  if (leavingAccount) return;
+  leavingAccount = true;
+  rt?.close();
+  if (takeoverTimer !== null) clearTimeout(takeoverTimer);
+  takeoverQueue = [];
+  lastTakeover = null;
+  if (hasTauri()) await Promise.allSettled([invoke('hide_takeover'), invoke('hide_capture')]);
+  location.reload();
+}
+
 function scheduleTakeover() {
   if (takeoverTimer !== null) clearTimeout(takeoverTimer);
   takeoverTimer = window.setTimeout(() => {
@@ -130,6 +144,7 @@ function scheduleTakeover() {
 }
 
 function enqueueTakeover(p: Pursuit, reason: string, ring = true) {
+  if (leavingAccount) return;
   const idx = takeoverQueue.findIndex((x) => x.id === p.id);
   if (idx >= 0) takeoverQueue[idx] = p;
   else takeoverQueue.push(p);
@@ -530,9 +545,8 @@ function renderShell() {
       danger: true,
     });
     if (!ok) return;
-    rt?.close();
     clearToken();
-    location.reload();
+    await reloadAfterAccountChange();
   };
 
   const cap = $<HTMLInputElement>('#cap');
@@ -1705,7 +1719,7 @@ async function refresh() {
   if ('err' in allRes) {
     if (allRes.err instanceof ApiError && allRes.err.status === 401) {
       clearToken();
-      location.reload();
+      await reloadAfterAccountChange();
     }
     return;
   }
@@ -2173,8 +2187,7 @@ function openServerPanel() {
     if (norm === loadConfig().baseUrl) { close(); return; }
     switchServer(norm);
     err.textContent = '已切换，正在重新登录…';
-    rt?.close();
-    location.reload();
+    void reloadAfterAccountChange();
   });
   url.focus();
   url.select();
@@ -2215,7 +2228,7 @@ function wireEvents() {
   listen<{ requestId: string; owner: string; text: string; dueAt: number | null; kind: string; strength: ReminderStrength }>(
     'capture:submit', async (ev) => {
       const { requestId, owner, text, dueAt, kind, strength } = ev.payload;
-      if (!requestId || requestId === lastCaptureId) return;
+      if (leavingAccount || !requestId || requestId === lastCaptureId) return;
       if (!owner || owner !== captureOwner()) {
         send('capture:result', { requestId, ok: false, message: '账号或使用模式已改变，请重新打开快速记' });
         return;
@@ -2364,7 +2377,7 @@ function onRealtime(msg: ServerMessage) {
 
 void countAll;
 applyTheme(loadTheme());
-onUnauthorized(() => { rt?.close(); location.reload(); });
+onUnauthorized(() => { void reloadAfterAccountChange(); });
 
 (async () => {
   platform = await getPlatform();
