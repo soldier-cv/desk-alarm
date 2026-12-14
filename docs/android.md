@@ -11,7 +11,7 @@ Android 端的差异：
 3. **无设备锁定 / PIN**：桌面和移动端都不提供设备锁定与 PIN，锁屏后照常接收提醒。
 4. **图标**：`icons/android/` 的 launcher 图标由桌面 `icon.png` 直接生成（无 Tauri 默认的黑色外框），`gen/android/.../res/` 里是同一份拷贝
 5. **明文 HTTP**：服务端地址是用户在运行时填的 `http://<局域网 IP>:8091`，所以 `gen/android/app/build.gradle.kts` 里 `usesCleartextTraffic` 在 `defaultConfig` 就置为 `true`（Tauri 默认只给 debug 开，release 会被 Android 直接拦掉，表现为「测试连接连不上」）。`connect-src` 同理保持宽松，不能把具体地址写进白名单
-6. **强提醒抢前台**：收到 L4 强提醒时，常驻服务把 `MainActivity` 拉到前台、亮屏并越过锁屏，直接渲染全屏接管模态，效果对齐桌面端的置顶接管窗。详见「强提醒抢前台」一节
+6. **强提醒抢前台**：联网强提醒使用高优先级通知，并在系统允许时请求亮屏。应用不越过系统锁屏，解锁后再处理对应事项。详见「强提醒抢前台」一节。
 
 ## 当前状态：代码就绪，发版走 GitHub Actions
 
@@ -133,14 +133,12 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 
 ## 强提醒抢前台
 
-桌面端强提醒是独立接管窗（`set_always_on_top(true)` + `set_focus()`），Android 只有一个 WebView Activity，没有「窗口永远置顶」的原生概念，所以走全屏提醒链路达到同样效果（目前仅覆盖联网模式的保活服务，本地模式强提醒仍走系统通知）：
+仅联网模式使用这条全屏通知链路。本地模式仍由系统通知提醒。Android 14+ 的全屏通知权限、厂商后台弹出策略及通知权限会影响实际表现；若只允许普通通知，可以点击通知进入应用。
 
-- Android 10+ 限制普通前台服务直接从后台 `startActivity`。原生常驻服务收到 `pursuit.nudge`（`level == 4`）或 `welcome.overdue` 里的强提醒时，若应用不在前台，先落盘待接管条目到 `SharedPreferences`，再发出带 `CATEGORY_ALARM` 与 `setFullScreenIntent`（声明 `USE_FULL_SCREEN_INTENT`）的高优通知；同时对已放行「后台弹出界面」的 ROM 补一次 `startActivity`（多条逾期只拉起一次），兼顾锁屏亮屏与解锁态抢前台。
-- `MainActivity` 只在带 `TAKEOVER` extra 的拉起里调 `setShowWhenLocked(true)` / `setTurnScreenOn(true)`（API 27+），亮屏且显示在锁屏之上；普通启动不受影响。
-- WebView 的 JS 在启动、回到前台（`visibilitychange` / `focus`）时调 `plugin:push|takeover` 取走待处理条目，校验条目仍为待处理 `active` 后入接管队列并渲染全屏模态；WS 的 `welcome` / `pursuit.nudge` 仍会补发全量，按 id 去重。队列清空或待接管条目已失效时调 `plugin:push|finish_takeover`（主线程归还锁屏/亮屏标志），避免标志泄漏。
-- 警告条与桌面接管窗一样整条无缝滚动，且不受系统「减少动态效果」影响。
-
-这不是悬浮窗：它没有申请 `SYSTEM_ALERT_WINDOW`，不会浮在任意第三方 App 之上，而是把 App 本身切到前台。Android 14+ 需在系统设置允许「全屏通知」，部分国产 ROM 若要在解锁使用其他应用时直接切前台还需放行「后台弹出界面 / 自启动」；未放行时退化为常驻通知，点通知仍能进入接管。免打扰时段服务不连、不响应强提醒，不会亮屏打扰。
+- 每条强通知的 `PendingIntent` 使用独立 action 和事项 ID。原生层只保存 ID 与随机标识的对应关系，不保存待接管正文；旧路由被替换、取消或切换到本地模式后失效。多条逾期补发时只为第一条发起全屏请求。
+- `MainActivity` 核对路由后可在 API 27+ 请求亮屏，不显示在系统锁屏之上。通知提供隐藏正文的公开版本，实际显示仍由系统和已有渠道偏好决定。
+- 前端启动、恢复焦点或收到新 Intent 时，通过 `plugin:push|takeover` 取得事项 ID 和当前会话标识。重新查询后，仅在非静音、联网、仍待办、强提醒且已到期时把目标移到队首。其他设备已处理、取消或新点击取代旧请求时，旧响应不再入队。
+- 处理结束或校验失败时用对应会话调用 `plugin:push|finish_takeover`，旧会话不能结束新会话。查询 10 秒未返回时停止等待；即使前端未就绪，原生层也会在 15 秒后释放亮屏标志。
 
 ## 已知的好消息
 
