@@ -315,7 +315,6 @@ export function openAbout(): void {
         <button class="abt-x" id="abt-close" aria-label="关闭">×</button>
       </div>
       <div class="abt-body">
-        <p class="abt-desc">把「想做却总被搁置的事」变成可推进的项：随手记下、设个期限，服务端按节奏发出从轻到强的提醒，直到你推进它或主动放弃。数据只存在你自己的服务端，按用户隔离。</p>
         <div class="abt-links">
           ${RELEASES.map((r) => `<a href="${r.url}" target="_blank" rel="noreferrer" data-url="${r.url}">${esc(r.label)}</a>`).join('')}
         </div>

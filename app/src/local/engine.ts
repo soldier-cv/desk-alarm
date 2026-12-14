@@ -68,6 +68,9 @@ export function tick(s: State, now: number, resume = false) {
       changed = true;
       if (p.recurrence) {
         p.dueAt = nextOccurrence(Math.max(now, due), p.recurrence);
+        p.originalDue = p.dueAt;
+        p.cycleStart = p.dueChanges?.length ?? 0;
+        delete p.progressedAt;
         p.updatedAt = p.lastActivityAt = now;
       }
     }

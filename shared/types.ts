@@ -130,6 +130,10 @@ export interface Commitment {
 }
 
 export interface Pursuit {
+  originalDue?: number | null;
+  dueChanges?: { at: number; from: number | null; to: number | null; reason?: string }[];
+  cycleStart?: number;
+  progressedAt?: number;
   id: string;
   userId: string;
   text: string;

@@ -1,3 +1,4 @@
+import { changedPlan } from '../../../shared/deadline';
 import { z } from 'zod';
 import {
   actionsFor,
@@ -40,6 +41,12 @@ const item = z.object({
   project: nullable,
   strength: z.enum(['strong', 'weak']),
   dueAt: time.nullable(),
+  originalDue: time.nullable().optional(),
+  dueChanges: z.array(z.object({
+    at: time, from: time.nullable(), to: time.nullable(), reason: z.string().optional(),
+  })).optional(),
+  cycleStart: z.int().nonnegative().optional(),
+  progressedAt: time.optional(),
   startLead: z.enum(['now', 'due', 'd1', 'd3', 'd7']),
   recurrence: z
     .object({
@@ -172,9 +179,15 @@ export function create(s: State, b: CreatePursuitRequest, now: number, clone = f
     completedAt: null,
     lastActivityAt: now,
   });
+  p.originalDue = p.dueAt;
   s.pursuits.push(p);
   b.steps?.forEach((v, i) => s.steps.push(makeStep(p.id, v, i, now)));
   return p;
+}
+function changeDue(p: Row, to: number | null, at: number, reason?: string) {
+  if (p.dueAt === to) return;
+  Object.assign(p, changedPlan(p, p.dueAt, to, at, reason));
+  p.dueAt = to;
 }
 function acknowledge(s: State, id: string) {
   for (const n of s.nudges) if (n.pursuitId === id) n.pending = false;
@@ -190,10 +203,10 @@ export function followUp(s: State, p: Row, b: FollowupRequest, now: number) {
     p.status = 'active';
     p.completedAt = null;
   }
-  if (b.action === 'later' || b.action === 'smaller') {
+  if (b.action === 'later') {
     const next = followupDue(expand(s, p, now), p.strength, now, timestamp(b.to) ?? NaN);
     if (startAtOf(p) <= now) p.startLead = 'now';
-    p.dueAt = time.parse(next);
+    changeDue(p, time.parse(next), now, b.note ?? undefined);
   }
   const old = s.steps.filter((x) => x.pursuitId === p.id);
   if (b.stepEdits) {
@@ -222,6 +235,7 @@ export function followUp(s: State, p: Row, b: FollowupRequest, now: number) {
     action: b.action,
     note: b.note ?? null,
   });
+  if (b.action === 'done') p.progressedAt = now;
   touch(p, now);
 }
 function touch(p: Row, now: number) {
@@ -268,7 +282,11 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
     if (b.text !== undefined) x.text = text.parse(b.text);
     if (b.state !== undefined) {
       x.state = step.shape.state.parse(b.state);
-      x.doneAt = x.state === 'done' ? now : null;
+      if (x.state === 'done' && x.doneAt === null) {
+        p.progressedAt = now;
+        acknowledge(s, p.id);
+      }
+      x.doneAt = x.state === 'done' ? x.doneAt ?? now : null;
     }
     touch(p, now);
     return { step: x, pursuit: expand(s, p, now) };
@@ -299,11 +317,15 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
             x.doneAt = now;
           }
         }
-      } else if (updated.status === 'archived') {
-        updated.completedAt = updated.completedAt ?? now;
+        updated.progressedAt = now;
       } else if (updated.status === 'active') {
         updated.completedAt = null;
       }
+    }
+    if (updated.dueAt !== p.dueAt) {
+      const to = updated.dueAt;
+      updated.dueAt = p.dueAt;
+      changeDue(updated, to, now);
     }
     Object.assign(p, updated);
     touch(p, now);

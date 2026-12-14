@@ -12,7 +12,7 @@ export function modeCard(mobile = false) {
   if (!native()) return '';
   return `<section class="${mobile ? 'set-group' : 'set-card'}">
     <h3>${isLocal() ? '本地使用' : '连接服务端'}</h3>
-    <p class="${mobile ? 'set-val' : 'hint'}">${isLocal() ? `数据仅保存在本机。${mobile ? '锁屏提醒需要通知和闹钟权限，手机重启后请重新打开应用。' : '托盘运行时继续提醒，退出后下次启动补发。'}备份为明文 JSON，请妥善保管。导入会覆盖本地数据。` : '切换后保留登录状态，本机数据与服务端独立保存。'}</p>
+    <p class="${mobile ? 'set-val' : 'hint'}">${isLocal() ? `数据仅保存在本机。${mobile ? '锁屏提醒需要通知和闹钟权限，手机重启后请重新打开应用。' : ''}备份未加密，导入会覆盖本地数据。` : '本地数据与服务端分开保存。'}</p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
       ${isLocal() ? `<button class="btn tonal sm" data-backup>导出 JSON</button><button class="btn tonal sm" data-restore>导入 JSON</button><button class="btn ghost sm" data-online>连接服务端</button>` : switchButton()}
     </div></section>`;
@@ -85,12 +85,12 @@ export async function prepareMode(host: HTMLElement, mobile: boolean, notify: No
   const cfg = loadConfig();
   if (!localStorage.getItem(MODE_KEY) && !cfg.baseUrl && !cfg.token) {
     host.innerHTML = `<div class="${mobile ? 'auth' : 'login'}"><div class="${mobile ? 'auth-card' : 'login-card'}">
-      <div class="mark"><i></i></div><h1>DeskAlarm</h1><p>选择使用方式，稍后可在设置中切换。</p>
+      <div class="mark"><i></i></div><h1>DeskAlarm</h1><p>选择使用方式</p>
       <div style="display:grid;gap:12px">
       <button class="btn solid block" data-local-mode>本地使用 · 推荐</button>
-      <p>无需注册，事项和提醒只保存在这台设备。</p>
+      <p>仅保存在本机</p>
       <button class="btn tonal block" data-online>连接服务端</button>
-      <p>连接自建服务端，使用多设备同步和 Agent。</p></div></div></div>`;
+      <p>多设备同步与 Agent</p></div></div></div>`;
     wireMode(host, notify, true);
     return false;
   }

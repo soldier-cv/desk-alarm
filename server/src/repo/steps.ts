@@ -1,3 +1,4 @@
+import { ackPendingForPursuit } from './nudges.js';
 import type { Step, StepEdit, StepState } from '../../../shared/types.js';
 import { rows, toMs, tx, type Tx } from '../db.js';
 
@@ -23,13 +24,15 @@ export function mapStep(r: StepRow): Step {
   };
 }
 
-async function bumpPursuit(q: Tx, pursuitId: string, userId: string): Promise<void> {
+async function bumpPursuit(q: Tx, pursuitId: string, userId: string, progressed = false): Promise<void> {
   await q.run(
     `UPDATE pursuits
-        SET version = version + 1, updated_at = now(), last_activity_at = now()
+        SET version = version + 1, updated_at = now(), last_activity_at = now(),
+            progressed_at = CASE WHEN $3 THEN now() ELSE progressed_at END
       WHERE id = $1 AND user_id = $2`,
-    [pursuitId, userId],
+    [pursuitId, userId, progressed],
   );
+  if (progressed) await ackPendingForPursuit(q, pursuitId, 'step');
 }
 
 export async function listSteps(pursuitId: string, userId: string): Promise<Step[]> {
@@ -79,7 +82,7 @@ export async function updateStep(
         WHERE id = $1 AND user_id = $5 RETURNING *`,
       [stepId, text, state, doneAt, userId],
     );
-    if (updated) await bumpPursuit(q, cur.pursuit_id, userId);
+    if (updated) await bumpPursuit(q, cur.pursuit_id, userId, state === 'done' && cur.state !== 'done');
     return updated;
   });
   return r ? mapStep(r) : null;

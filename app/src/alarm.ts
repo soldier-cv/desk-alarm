@@ -46,7 +46,7 @@ export class FollowupController {
     return true;
   }
 
-  acknowledge(action: FollowupAction): { pursuitId: string; action: FollowupAction } | null {
+  acknowledge<T extends FollowupAction | 'step'>(action: T): { pursuitId: string; action: T } | null {
     const a = this.active;
     if (!a) return null;
     const result = { pursuitId: a.pursuit.id, action };

@@ -37,14 +37,13 @@
     .capture-in { -webkit-app-region: no-drag; }
     .cap-str-seg { -webkit-app-region: no-drag; }
     #parse { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; min-height: 26px; align-items: center; -webkit-app-region: no-drag; }
-    .hint { font-size: 11.5px; color: var(--md-on-surface-muted); }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="capture-in">
       <span class="prompt" id="cap-ico"></span>
-      <input id="q" placeholder="写一句话、链接或路径，带时间自动设截止" autocomplete="off" spellcheck="false">
+      <input id="q" placeholder="例如，半小时后喝水" autocomplete="off" spellcheck="false">
       <div class="cap-str-seg" id="str-seg">
         <button type="button" class="on" data-strength="weak" title="到点发通知，未填时间默认 1 天后">弱</button>
         <button type="button" data-strength="strong" title="到点弹接管窗，未填时间默认 2 小时后">强</button>

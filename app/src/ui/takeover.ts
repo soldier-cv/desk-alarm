@@ -87,7 +87,7 @@ function renderActions(p: Payload) {
 
   el.acts.innerHTML = `
     <button type="button" class="btn solid" data-act="done">
-      ${ICO.check(17)}<span>完成</span><span class="tk-kbd">Enter</span>
+      ${ICO.check(17)}<span>完成整项</span><span class="tk-kbd">Enter</span>
     </button>
     <button type="button" class="btn tonal" data-act="smaller">${ICO.split(16)}<span>拆小步骤</span></button>
     ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
@@ -141,7 +141,7 @@ function render(p: Payload) {
         <span>未完成步骤</span>
         <span class="mono">进度 ${doneSteps} / ${totalSteps}</span>
       </div>
-      <div class="tk-step-text">${esc(nextStep.text)}</div>`;
+      <div class="tk-step-text">${esc(nextStep.text)}</div><button class="btn sm tonal" data-act="step">完成这一步</button>`;
   } else {
     el.stepCard.hidden = true;
   }
@@ -202,6 +202,11 @@ async function act(kind: string, anchor: HTMLElement, to?: number) {
   const it = item();
   if (!it) return;
   switch (kind) {
+    case 'step': {
+      const step = it.steps.find(x => x.state !== 'done');
+      if (step) await emit('takeover:step', { id: it.id, step: step.id });
+      break;
+    }
     case 'done': await send('done'); break;
     case 'smaller': await askSteps(); break;
     case 'later': if (to) await send('later', { to }); break;

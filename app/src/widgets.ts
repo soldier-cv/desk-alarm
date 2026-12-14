@@ -430,7 +430,6 @@ export function openStepsDialog(initial: StepEdit[]): Promise<StepEdit[] | null>
       <div class="md-dialog-head">
         <h3>${initial.some((s) => s.id) ? '编辑推进步骤' : '拆成小步骤'}</h3>
       </div>
-      <p class="md-dialog-sub">把大事项拆成可立刻动手的小步。保存后一次生效，空行会自动忽略。</p>
       <div class="md-dialog-body"><div class="wd-steps" id="wd-steps"></div></div>
       <div class="md-dialog-foot">
         <button type="button" class="wd-btn tonal" id="wd-add">+ 添加一步</button>
@@ -502,8 +501,10 @@ export function openStepsDialog(initial: StepEdit[]): Promise<StepEdit[] | null>
 export function openSnoozeDialog(opts: {
   title: string;
   now: number;
-  onPick: (at: number) => void;
-  onCustom?: (anchor: HTMLElement) => void;
+  onPick: (at: number, reason?: string) => void;
+  onCustom?: (anchor: HTMLElement, reason?: string) => void;
+  guidance?: string;
+  split?: () => void;
 }): void {
   const { title, now, onPick, onCustom } = opts;
   const mask = document.createElement('div');
@@ -548,12 +549,29 @@ export function openSnoozeDialog(opts: {
   document.addEventListener('keydown', onKey);
 
   const list = dlg.querySelector<HTMLElement>('#wd-snooze')!;
+  const reason = document.createElement('input');
+  if (opts.split) {
+    reason.className = 'input';
+    reason.placeholder = '延期原因（选填）';
+    reason.maxLength = 160;
+    list.appendChild(reason);
+    if (opts.guidance) {
+      const tip = document.createElement('p');
+      tip.className = 'hint';
+      tip.textContent = opts.guidance;
+      const split = document.createElement('button');
+      split.className = 'btn tonal sm';
+      split.textContent = '先拆小一步';
+      split.onclick = () => { close(); opts.split?.(); };
+      list.prepend(tip, split);
+    }
+  }
   for (const [label, at] of choices) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'wd-list-btn';
     b.innerHTML = `<span>${label}</span><span class="sub">${fmt(at)}</span>`;
-    b.onclick = () => { close(); onPick(at); };
+    b.onclick = () => { close(); onPick(at, reason.value.trim()); };
     list.appendChild(b);
   }
   if (onCustom) {
@@ -562,7 +580,7 @@ export function openSnoozeDialog(opts: {
     b.className = 'wd-list-btn accent';
     b.innerHTML = `<span>自定义日期时间…</span><span>${ICO.clock(16)}</span>`;
     b.onclick = () => {
-      onCustom(b);
+      onCustom(b, reason.value.trim());
       close();
     };
     list.appendChild(b);

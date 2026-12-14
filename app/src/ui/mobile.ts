@@ -1,3 +1,4 @@
+import { askDelay, deadlineHistory, delayBoard, delayTag, stepButton } from './deadlines';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
@@ -13,14 +14,14 @@ import {
   FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
   type ClientPlatform, type Followup, type FollowupAction, type MyStats,
   type Pursuit, type PursuitStatus, type ReminderStrength,
-  type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
+  type ServerMessage, type Settings, type StartLead, type StepEdit,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
 import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-form';
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
 import { applyTheme, loadTheme, saveTheme, THEMES } from '../theme';
-import { openConfirmDialog, openDateTimePicker, openSnoozeDialog, openStepsDialog } from '../widgets';
+import { openConfirmDialog, openDateTimePicker, openStepsDialog } from '../widgets';
 import '../styles-mobile.css';
 
 const app = document.getElementById('app')!;
@@ -215,7 +216,7 @@ function openCaptureSheet() {
       <button type="button" class="wd-btn icon" id="cap-close" aria-label="关闭">${ICO.close(18)}</button>
     </div>
     <div class="md-dialog-body">
-      <textarea class="input" id="cap-in" rows="3" placeholder="例如：明天 15:00 交周报&#10;例如：半小时后喝水" autocomplete="off"></textarea>
+      <textarea class="input" id="cap-in" rows="3" placeholder="例如，明天 15:00 交周报" autocomplete="off"></textarea>
       <div class="cap-chips" id="cap-quick">
         <button type="button" class="cap-chip" data-append="1小时后 ">+1 小时</button>
         <button type="button" class="cap-chip" data-append="今天18:00 ">今晚 18:00</button>
@@ -365,6 +366,7 @@ function entryHtml(p: Pursuit): string {
       ${total ? `<span class="step-pill">${done}/${total}</span>` : ''}
     </div>
     <div class="txt">${esc(p.text)}</div>
+      ${delayTag(p)} ${stepButton(p)}
     ${total ? `<div class="prog"><i style="width:${Math.round((done / total) * 100)}%"></i></div>` : ''}
     <div class="acts">
       ${actions.map((a) => `<button type="button" class="btn ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
@@ -439,18 +441,15 @@ function todayBridgeMobile(): string {
   </div>`;
 }
 
-const STRIP_NOTE_KEY = 'deskalarm.stripNote';
-
 function stripHtmlMobile(): string {
   const now = serverNow();
   const strip = advanceStrip(allPursuits, now);
   if (!strip.all) return '';
-  const note = localStorage.getItem(STRIP_NOTE_KEY) === '1' ? '' : `
-    <div class="m-strip-note">已开工但今天不到期，今天不会提醒。<button type="button" id="m-strip-note-close">知道了×</button></div>`;
-  return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${note}${strip.shown.map((p) => `
+  return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${strip.shown.map((p) => `
     <article class="entry strip" data-open="${esc(p.id)}">
       <div class="entry-top"><span>${esc(advanceDueLabel(p, now))}</span>${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}</div>
       <div class="txt">${esc(p.text)}</div>
+      ${delayTag(p)} ${stepButton(p)}
       ${p.steps.length ? `<div class="prog"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></div>` : ''}
       <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">完成</button></div>
     </article>`).join('')}
@@ -470,19 +469,12 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   const box = document.getElementById(kind === 'today' ? 'today-scroll' : kind === 'plan' ? 'plan-scroll' : 'todo-scroll');
   if (!box) return;
   if (!pursuits.length) {
-    const emptyText = kind === 'today'
-      ? ['今天没有到期', '点右下角 + 号随手记一条吧。']
-      : kind === 'plan'
-        ? ['还没有要安排的事', '带时间记一条，就会排进这条时间轴。']
-        : kind === 'done'
-          ? ['还没有已完成项', '推完的事项会沉淀在这里。']
-          : kind === 'archived'
-            ? ['归档是空的', '已结束或超期自动归档的记录在这里。']
-            : ['待办是空的', '点右下角 + 号写下第一件要推进的事。'];
+    const emptyText = {
+      today: '今日无到期事项', plan: '暂无计划', done: '暂无已完成事项', archived: '暂无归档', todo: '暂无待办',
+    }[kind];
     const bridge = kind === 'today' ? todayBridgeMobile() : '';
     const strip = kind === 'today' ? stripHtmlMobile() : '';
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText[0]}</b><div>${emptyText[1]}</div></div>${bridge}${strip}`;
-    if (kind === 'today') bindStripNote(box);
+    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText}</b></div>${bridge}${strip}`;
     bindFollowButtons(box);
     box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
       el.onclick = () => openDetail(el.dataset.open!);
@@ -496,7 +488,6 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   box.innerHTML = `${cards}${groups.map((g) => `
     ${g.title ? `<div class="m-group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="line"></span></div>` : ''}
     ${g.items.map(entryHtml).join('')}`).join('')}${strip}${tail}`;
-  if (kind === 'today') bindStripNote(box);
 
   bindFollowButtons(box);
   box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
@@ -504,14 +495,52 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   });
 }
 
-function bindStripNote(root: HTMLElement) {
-  root.querySelector('#m-strip-note-close')?.addEventListener('click', () => {
-    localStorage.setItem(STRIP_NOTE_KEY, '1');
-    if (view === 'today') renderEntries('today');
-  });
+function remember(p: Pursuit) {
+  for (const items of [pursuits, allPursuits]) {
+    const i = items.findIndex(x => x.id === p.id);
+    if (i >= 0) items[i] = p;
+    else if (items === allPursuits) items.push(p);
+  }
+}
+
+const savingSteps = new Set<string>();
+async function finishStep(id: string, step: string) {
+  if (savingSteps.has(id)) return;
+  savingSteps.add(id);
+  try {
+    localHandled.set(id, Date.now());
+    const { pursuit } = await api.updateStep(step, { state: 'done' });
+    remember(pursuit);
+    if (control.current?.id === id) control.acknowledge('step');
+    removeMobileTakeover(id);
+    if (view === 'detail' && selectedId === id) {
+      const top = document.querySelector('.detail-scroll')?.scrollTop ?? 0;
+      renderDetail();
+      const detail = document.querySelector('.detail-scroll');
+      if (detail) detail.scrollTop = top;
+    }
+    else await refresh();
+    const next = pursuit.steps.find(x => x.state !== 'done');
+    if (next) toast('下一步 · ' + next.text);
+    else if (pursuit.status === 'active' && await openConfirmDialog({
+      title: '所有步骤已完成', detail: '同时完成「' + pursuit.text + '」？',
+      confirmText: '完成事项', cancelText: '保留待办',
+    })) await mobileFollowup(id, 'done');
+  } catch (e) {
+    toast(msgOf(e));
+    if (view === 'detail') renderDetail();
+  } finally {
+    savingSteps.delete(id);
+  }
 }
 
 function bindFollowButtons(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>('[data-next]').forEach(b => {
+    b.onclick = ev => {
+      ev.stopPropagation();
+      void finishStep(b.dataset.id!, b.dataset.next!);
+    };
+  });
   root.querySelectorAll<HTMLElement>('[data-follow]').forEach((b) => {
     b.onclick = (ev) => {
       ev.stopPropagation();
@@ -550,11 +579,16 @@ async function loadList(kind: 'today' | 'plan' | TodoFilter) {
 
 /* ------------------------------------------------------------ 移动端个人看板 */
 
-async function renderMobileStats() {
+let statsRequest = 0;
+async function renderMobileStats(snapshot?: Pursuit[]) {
+  const request = ++statsRequest;
   const host = document.getElementById('v-stats')!;
-  host.innerHTML = '<div class="m-stats"><div class="empty">读取推进数据中…</div></div>';
+  const scroll = host.firstElementChild?.scrollTop ?? 0;
+  if (!snapshot) host.innerHTML = '<div class="m-stats"><div class="empty">读取推进数据中…</div></div>';
   try {
-    const s: MyStats = await api.myStats();
+    const [s, items]: [MyStats, Pursuit[]] = await Promise.all([api.myStats(), snapshot ?? api.allPursuits()]);
+    if (request !== statsRequest || view !== 'stats') return;
+    allPursuits = items;
     const max = Math.max(1, ...s.days.map((d) => Math.max(d.focus, d.done, d.pending)));
     host.innerHTML = `
       <div class="m-stats">
@@ -568,6 +602,7 @@ async function renderMobileStats() {
           <div class="m-stat-card ok"><span>今日完成</span><b>${s.today.done}</b></div>
           <div class="m-stat-card warn"><span>待跟进</span><b>${s.today.pendingFollowup}</b></div>
         </div>
+        <div class="m-deadlines">${delayBoard(items)}</div>
         <div class="m-stat-title">最近 7 天</div>
         <div class="m-bars">
           ${s.days.map((d) => `
@@ -580,7 +615,13 @@ async function renderMobileStats() {
             </div>`).join('')}
         </div>
       </div>`;
+    host.firstElementChild!.scrollTop = scroll;
+    bindFollowButtons(host);
+    host.querySelectorAll<HTMLElement>('[data-review]').forEach(row => {
+      row.onclick = () => openDetail(row.dataset.review!);
+    });
   } catch (e) {
+    if (request !== statsRequest || view !== 'stats') return;
     host.innerHTML = `<div class="m-stats"><div class="empty">加载失败：${esc(msgOf(e))}</div></div>`;
   }
 }
@@ -589,7 +630,7 @@ async function renderMobileStats() {
 
 function findPursuit(id: string | null): Pursuit | undefined {
   if (!id) return undefined;
-  return pursuits.find((p) => p.id === id) ?? allPursuits.find((p) => p.id === id);
+  return allPursuits.find((p) => p.id === id) ?? pursuits.find((p) => p.id === id);
 }
 
 function openDetail(id: string) {
@@ -645,7 +686,7 @@ function renderDetail() {
       <button type="button" class="btn sm tonal" id="clone" data-id="${esc(p.id)}">${ICO.clone(15)}克隆</button>
     </div>
     <div class="detail-scroll">
-      ${locked ? `<div class="detail-locked">${ICO.archive(14)}<span>已归档，只读。需要继续推进请点「克隆」新建一条。</span></div>` : ''}
+      ${locked ? `<div class="detail-locked">${ICO.archive(14)}<span>已归档 · 只读</span></div>` : ''}
       <div class="set-group">
         <h3>事项内容</h3>
         <textarea class="input" id="d-text" rows="2"${ro}>${esc(p.text)}</textarea>
@@ -653,8 +694,8 @@ function renderDetail() {
       </div>
 
       <div class="set-group">
-        <h3>项目 / 轨道</h3>
-        <input class="input" id="d-project" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修（只用于计划页汇总）" autocomplete="off"${ro}>
+        <h3>项目</h3>
+        <input class="input" id="d-project" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修" autocomplete="off"${ro}>
       </div>
 
       <div class="set-group">
@@ -675,19 +716,18 @@ function renderDetail() {
           ${([['due', '只在截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在就开始']] as Array<[StartLead, string]>)
             .map(([v, label]) => `<option value="${v}" ${lead === v ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
-        <div class="set-val" style="margin-top:6px">不产生额外提醒；到期仍按原规则提醒。除「现在就开始」外都随截止时间移动。</div>
-        ${rawLead === undefined ? '<div class="set-val" style="margin-top:4px">当前服务端未返回这个字段，保存不会生效；请先更新服务端。</div>' : ''}
+        ${rawLead === undefined ? '<div class="set-val" style="margin-top:4px">请更新服务端后再设置</div>' : ''}
       </div>
 
       <div class="set-group">
-        <h3>步骤清单</h3>
+        <h3>步骤清单 ${p.steps.length ? `${p.steps.filter(s => s.state === "done").length}/${p.steps.length}` : ""}</h3>
         ${p.steps.length ? p.steps.map((s) => `
           <div class="step ${s.state === 'done' ? 'done' : ''}">
             <label class="step-chk-wrap"><input type="checkbox" data-step="${esc(s.id)}" ${s.state === 'done' ? 'checked' : ''}${ro}></label>
             <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字"${ro}>
             ${locked ? '' : `<button type="button" class="step-del" data-step-del="${esc(s.id)}" aria-label="删除步骤">${ICO.close(16)}</button>`}
           </div>`).join('')
-          : '<div class="set-val">还没有步骤，拆小后更容易迈出第一步。</div>'}
+          : ''}
         ${locked ? '' : `<div class="add-step">
           <input class="input" id="new-step" placeholder="加一个步骤">
           <button type="button" class="btn tonal" id="add-step">添加</button>
@@ -719,6 +759,7 @@ function renderDetail() {
       </div>
 
       <div class="set-group">
+        ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
         <h3>跟进历史</h3>
         ${followups.length ? followups.map((f) => `
           <div class="set-val" style="padding:6px 0">${esc(new Date(f.at).toLocaleString('zh-CN'))} · ${f.level === 4 ? '强提醒' : '弱提醒'} · ${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}${f.note ? ` · ${esc(f.note)}` : ''}</div>`).join('')
@@ -773,10 +814,9 @@ function renderDetail() {
 
   host.querySelectorAll<HTMLInputElement>('[data-step]').forEach((box) => {
     box.onchange = () => {
-      const stateName: StepState = box.checked ? 'done' : 'todo';
-      void api.updateStep(box.dataset.step!, { state: stateName }).then((r) => {
-        const i = pursuits.findIndex((x) => x.id === p.id);
-        if (i >= 0) pursuits[i] = r.pursuit;
+      if (box.checked) { void finishStep(p.id, box.dataset.step!); return; }
+      void api.updateStep(box.dataset.step!, { state: 'todo' }).then((r) => {
+        remember(r.pursuit);
         renderDetail();
       }).catch((e) => toast(msgOf(e)));
     };
@@ -786,8 +826,7 @@ function renderDetail() {
       const text = input.value.trim();
       if (!text) { renderDetail(); return; }
       void api.updateStep(input.dataset.stepText!, { text }).then((r) => {
-        const i = pursuits.findIndex((x) => x.id === p.id);
-        if (i >= 0) pursuits[i] = r.pursuit;
+        remember(r.pursuit);
         renderDetail();
       }).catch((e) => toast(msgOf(e)));
     };
@@ -795,10 +834,9 @@ function renderDetail() {
   });
   host.querySelectorAll<HTMLElement>('[data-step-del]').forEach((btn) => {
     btn.onclick = () => {
-      void api.deleteStep(btn.dataset.stepDel!).then(() => {
-        const i = pursuits.findIndex((x) => x.id === p.id);
-        if (i >= 0) pursuits[i].steps = pursuits[i].steps.filter((s) => s.id !== btn.dataset.stepDel);
-        renderDetail();
+      void api.deleteStep(btn.dataset.stepDel!).then(async () => {
+        await refresh();
+        if (view === 'detail') renderDetail();
       }).catch((e) => toast(msgOf(e)));
     };
   });
@@ -808,8 +846,7 @@ function renderDetail() {
   });
   host.querySelector('#save-note')?.addEventListener('click', () => {
     const note = (host.querySelector('#note') as HTMLTextAreaElement).value;
-    void api.update(p.id, { note: note || null, version: versionOf(p) })
-      .then(() => toast('备注已保存')).catch((e) => toast(msgOf(e)));
+    void patchPursuit(p, { note: note || null });
   });
   host.querySelectorAll<HTMLElement>('[data-strength]').forEach((b) => {
     b.onclick = () => void patchPursuit(p, { strength: b.dataset.strength });
@@ -865,8 +902,7 @@ async function addMobileStep(p: Pursuit) {
   if (!text) return;
   try {
     const r = await api.addStep(p.id, { text });
-    const i = pursuits.findIndex((x) => x.id === p.id);
-    if (i >= 0) pursuits[i] = r.pursuit;
+    remember(r.pursuit);
     renderDetail();
   } catch (e) { toast(msgOf(e)); }
 }
@@ -875,14 +911,17 @@ async function patchPursuit(p: Pursuit, patch: Record<string, unknown>) {
   const scrollTop = document.querySelector<HTMLElement>('.detail-scroll')?.scrollTop ?? 0;
   try {
     const r = await api.update(p.id, { ...patch, version: versionOf(p) });
-    const i = pursuits.findIndex((x) => x.id === p.id);
-    if (i >= 0) pursuits[i] = r.pursuit;
+    remember(r.pursuit);
     toast('已保存');
     renderDetail();
     const scroller = document.querySelector<HTMLElement>('.detail-scroll');
     if (scroller) scroller.scrollTop = scrollTop;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 409) toast('刚在别的设备上改过，已刷新');
+    if (e instanceof ApiError && e.status === 409) {
+      await refresh();
+      if (view === 'detail') renderDetail();
+      toast('刚在别的设备上改过，已刷新');
+    }
     else toast(msgOf(e));
   }
 }
@@ -905,24 +944,8 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
     extra.stepEdits = edits;
   }
   if (action === 'later' && !extra.to) {
-    const at = await new Promise<number | null>((resolve) => {
-      openSnoozeDialog({
-        title: `延期「${p.text.slice(0, 18)}」`,
-        now: serverNow(),
-        onPick: resolve,
-        onCustom: () => {
-          openDateTimePicker({
-            initial: p.dueAt ?? serverNow() + 3600_000,
-            now: serverNow(),
-            modal: true,
-            title: '选择延期后的截止时间',
-            onPick: resolve,
-          });
-        },
-      });
-    });
-    if (at === null) return;
-    extra.to = at;
+    askDelay(p, mobileFollowup);
+    return;
   }
   try {
     localHandled.set(id, Date.now());
@@ -930,6 +953,7 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
       action, version: versionOf(p),
       ...(Array.isArray(extra.steps) ? { steps: extra.steps as string[] } : {}),
       ...(Array.isArray(extra.stepEdits) ? { stepEdits: extra.stepEdits as StepEdit[] } : {}),
+      ...(extra.note ? { note: String(extra.note) } : {}),
       ...(extra.to ? { to: Number(extra.to) } : {}),
     });
     noteFollowup(id, action, levelForStrength(p.strength));
@@ -971,10 +995,11 @@ function showMobileTakeover(p: Pursuit, total: number) {
       <div class="mt-clock">${hhmm(at)}</div>
       <h2>${esc(p.text)}</h2>
       <div class="mt-reason">${esc(overdueHint + (p.note || '到点了，先给这件事一个明确去向'))}</div>
-      ${next ? `<div class="mt-step"><small>未完成步骤</small><b>${esc(next.text)}</b></div>` : ''}
+      ${delayTag(p)}
+      ${next ? `<div class="mt-step"><small>下一步</small>${stepButton(p)}</div>` : ''}
     </div>
     <div class="mt-foot">
-      <button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}完成</button>
+      <button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}完成整项</button>
       <div class="mt-foot-row">
         <button type="button" class="btn tonal" data-follow="smaller" data-id="${esc(p.id)}">${ICO.split(16)}拆小</button>
         <button type="button" class="btn tonal" data-follow="later" data-id="${esc(p.id)}">${ICO.clock(16)}延期</button>
@@ -1062,7 +1087,7 @@ function renderSettings() {
       </div>
     </div>
     <div class="set-group">
-      <h3>推进节奏${isLocal() ? '（仅本机）' : '（所有设备同步生效）'}</h3>
+      <h3>推进节奏${isLocal() ? '（仅本机）' : '（跨设备同步）'}</h3>
       <div class="set-field"><label>逾期多少天自动归档</label><input class="input" id="pf-archive-days" type="number" min="1" value="${s.archiveAfterDays}"></div>
       <div class="set-field"><label>每日聚焦时刻</label><input class="input" id="pf-focus" type="time" value="${minText(s.focusAtMin)}"></div>
       <div class="set-field"><label>静音开始</label><input class="input" id="pf-quiet-start" type="time" value="${minText(s.quietStartMin)}"></div>
@@ -1189,9 +1214,18 @@ function onRealtime(msg: ServerMessage) {
       void refresh();
       break;
     }
+    case 'pursuit.stepped': {
+      const p = msg.pursuit;
+      const previous = findPursuit(p.id);
+      if (p.progressedAt && p.progressedAt > (previous?.progressedAt ?? 0)) {
+        control.dismissedElsewhere(p.id);
+        removeMobileTakeover(p.id);
+      }
+      void refresh();
+      break;
+    }
     case 'pursuit.created':
     case 'pursuit.updated':
-    case 'pursuit.stepped':
     case 'pursuit.deleted':
       void refresh();
       break;
@@ -1235,7 +1269,7 @@ async function refresh() {
       pursuits = [...filterForView(allPursuits, kind)].sort((a, b) =>
         (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
       renderEntries(kind);
-    } else if (view === 'stats') await renderMobileStats();
+    } else if (view === 'stats') await renderMobileStats(allPursuits);
   } catch { /* 静默 */ }
 }
 
@@ -1267,7 +1301,6 @@ function renderAuth(needed: boolean) {
     <div class="auth-card">
       <div class="mark"><i></i></div>
       <h1>${needed ? '初始化管理员' : 'DeskAlarm'}</h1>
-      <p>${needed ? '这个服务端还没有管理员。创建第一个账号后即可登录使用，此入口只显示一次。' : '用账号连接你的服务端。每台设备用自己的身份登录，推进项按用户隔离。'}</p>
       <div class="fld"><label>服务端地址</label>
         <input class="input" id="base" value="${esc(cfg.baseUrl || 'http://192.168.1.10:8091')}" autocomplete="off" spellcheck="false">
         <div class="probe" id="probe"></div></div>

@@ -1,3 +1,4 @@
+import { askDelay, deadlineHistory, delayBoard, delayTag, progressHtml, stepButton } from './deadlines';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
@@ -23,7 +24,7 @@ import { buildRecurrence, fieldsFor, ruleFields, type Freq } from './recurrence-
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
 import { THEMES, applyTheme, loadTheme, saveTheme } from '../theme';
-import { openConfirmDialog, openDateTimePicker, openDropdown, openSnoozeDialog, openStepsDialog, openTimePicker } from '../widgets';
+import { openConfirmDialog, openDateTimePicker, openDropdown, openStepsDialog, openTimePicker } from '../widgets';
 import '../styles.css';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -75,16 +76,16 @@ function send(name: string, payload: unknown = {}) {
 
 type View = PursuitView | 'mystats' | 'dashboard' | 'tokens' | 'settings';
 
-const VIEWS: Record<View, { title: string; sub: string }> = {
-  today: { title: '今日待办', sub: '今天到期或已逾期，按截止时间从近到远' },
-  plan: { title: '计划', sub: '从今天起的时间轴；项目只做汇总，不额外提醒' },
-  todo: { title: '全部待办', sub: '所有未完成的推进项' },
-  done: { title: '已完成', sub: '已推进收尾的事项' },
-  archived: { title: '已归档', sub: '主动结束或超期自动归档的事项' },
-  mystats: { title: '推进看板', sub: '连续推进节奏与近 7 天完成情况' },
-  dashboard: { title: '系统看板', sub: '服务端总览，仅管理员可见，每 5 秒刷新' },
-  tokens: { title: 'Agent 令牌', sub: '签发和管理给 MCP / Agent 使用的访问令牌' },
-  settings: { title: '设置', sub: '推进节奏、外观主题、设备、用户与日志' },
+const VIEWS: Record<View, string> = {
+  today: '今日待办',
+  plan: '计划',
+  todo: '全部待办',
+  done: '已完成',
+  archived: '已归档',
+  mystats: '推进看板',
+  dashboard: '系统看板',
+  tokens: 'Agent 令牌',
+  settings: '设置',
 };
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -243,14 +244,13 @@ function renderLogin() {
     <div class="login-card">
       <div class="mark"><i></i></div>
       <h1>DeskAlarm</h1>
-      <p>用账号连接你的服务端。每台设备用自己的身份登录，推进项按用户隔离。</p>
       ${switchButton()}
       <form id="form">
         <div>
           <label for="base">服务端地址</label>
           <input class="input" id="base" placeholder="http://192.168.1.10:8091" value="${esc(baseValue)}" spellcheck="false" autocomplete="off">
           <div class="login-row">
-            <span class="login-hint" id="probe">填 host:port 会自动补 http://</span>
+            <span class="login-hint" id="probe"></span>
             <button type="button" class="btn sm tonal" id="test">测试连接</button>
           </div>
         </div>
@@ -335,14 +335,14 @@ function renderSetup() {
     <div class="login-card">
       <div class="mark"><i></i></div>
       <h1>初始化管理员</h1>
-      <p>这个服务端还没有管理员。创建第一个账号后即可登录使用，此入口只会显示一次。</p>
+      <p>首次使用，请创建管理员账号</p>
       ${switchButton()}
       <form id="form">
         <div>
           <label for="base">服务端地址</label>
           <input class="input" id="base" placeholder="http://192.168.1.10:8091" value="${esc(baseValue)}" spellcheck="false" autocomplete="off">
           <div class="login-row">
-            <span class="login-hint" id="probe">端口只填对外服务的那一个</span>
+            <span class="login-hint" id="probe"></span>
             <button type="button" class="btn sm tonal" id="test">测试连接</button>
           </div>
         </div>
@@ -484,14 +484,13 @@ function renderShell() {
             <div class="list-head">
               <div>
                 <h1 id="vtitle"></h1>
-                <p id="vsub"></p>
               </div>
             </div>
 
             <div class="capture-bar" id="capture-bar">
               <div class="capture-in">
                 <span class="prompt">${ICO.add(24)}</span>
-                <input id="cap" placeholder="想到什么就记下来，回车进待办，带时间自动设截止" autocomplete="off">
+                <input id="cap" placeholder="例如，明天 15:00 交周报" autocomplete="off">
                 <div class="cap-str-seg" id="cap-str-seg">
                   <button type="button" class="on" data-strength="weak" title="到点发通知，未填时间默认 1 天后">弱</button>
                   <button type="button" data-strength="strong" title="到点弹接管窗，未填时间默认 2 小时后">强</button>
@@ -582,11 +581,6 @@ function renderShell() {
       } else {
         renderAll();
       }
-      return;
-    }
-    if (target.closest('#strip-note-close')) {
-      localStorage.setItem(STRIP_NOTE_KEY, '1');
-      renderAll();
       return;
     }
     const b = target.closest<HTMLElement>('[data-view]');
@@ -749,16 +743,6 @@ function renderSidebar() {
   document.getElementById('nav-dashboard')?.classList.toggle('on', state.view === 'dashboard');
 }
 
-function progressHtml(p: Pursuit): string {
-  const total = p.steps.length;
-  if (!total) return '';
-  const done = p.steps.filter((s) => s.state === 'done').length;
-  const pct = Math.round((done / total) * 100);
-  return `<span class="tag" title="步骤进度 ${done}/${total}">
-    <span class="prog"><i style="width:${pct}%"></i></span>
-    <span class="mono">${done}/${total}</span>
-  </span>`;
-}
 
 function rowHtml(p: Pursuit): string {
   const u = warmthOf(p);
@@ -776,7 +760,7 @@ function rowHtml(p: Pursuit): string {
       </div>
       <div class="it-title">${esc(p.text)}</div>
       <div class="it-meta">
-        ${progressHtml(p)}
+        ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
         ${p.url ? `<span class="tag" title="${esc(p.url)}">${ICO.link(12)}${esc(hostOf(p.url))}</span>` : ''}
         ${p.path ? `<span class="tag path" title="${esc(p.path)}">${esc(p.path)}</span>` : ''}
       </div>
@@ -817,28 +801,21 @@ function projectCards(list: Pursuit[]): string {
   return `<div class="projects">${rows.map((r) => `
     <div class="pcard">
       <div class="p-top"><span class="p-name">${esc(r.name)}</span><span class="p-frac mono">${r.total} 条</span></div>
-      <div class="p-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 <b>${esc(dayLabel(r.nextDueAt))} ${hhmm(r.nextDueAt)}</b>`} · 该标签下 ${r.total} 条，完成 ${r.done} 条</div>
+      <div class="p-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 <b>${esc(dayLabel(r.nextDueAt))} ${hhmm(r.nextDueAt)}</b>`} · 已完成 ${r.done} 条</div>
     </div>`).join('')}</div>`;
 }
-
-const STRIP_NOTE_KEY = 'deskalarm.stripNote';
 
 function stripHtml(): string {
   const now = serverNow();
   const strip = advanceStrip(state.all, now);
   if (!strip.all) return '';
-  const note = localStorage.getItem(STRIP_NOTE_KEY) === '1' ? '' : `
-    <div class="strip-note">
-      这些事已开工但今天不到期，今天不会提醒你。到截止时间才按原来的强弱规则提醒。
-      <button type="button" id="strip-note-close">知道了×</button>
-    </div>`;
   return `<div class="strip-head">
     <span>在推进（${strip.all}）· 今天不提醒</span>
-  </div>${note}${strip.shown.map((p) => `
+  </div>${strip.shown.map((p) => `
     <div class="item strip" data-id="${esc(p.id)}">
       <div class="it-main">
         <div class="it-time"><span>${esc(advanceDueLabel(p, now))}</span></div>
-        <div class="title">${esc(p.text)}</div>
+        <div class="title">${esc(p.text)}</div>${delayTag(p)} ${stepButton(p)}
         <div class="meta">
           ${p.project ? `<span class="pchip">${esc(p.project)}</span>` : ''}
           ${p.steps.length ? `<span class="sbar"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></span><span class="frac">步骤 ${p.steps.filter((s) => s.state === 'done').length}/${p.steps.length}</span>` : ''}
@@ -876,7 +853,7 @@ function projectRollupHtml(): string {
   return names.slice(0, 3).map((name) => {
     const all = state.all.filter((p) => p.project?.trim() === name);
     return `<div class="same-list">
-      <div class="same-title">${esc(name)} · ${all.length} 条独立条目（只读索引，与下方时间轴是同一批条目）</div>
+      <div class="same-title">${esc(name)} · ${all.length} 项</div>
       ${all.slice(0, 4).map((p) => `<div class="same-row">
         <span class="when mono">${esc(p.dueAt === null ? '未设截止' : advanceDueLabel(p, now))}</span>
         <span class="txt">${esc(p.text)}</span>
@@ -926,18 +903,18 @@ function renderList() {
   if (state.view === 'settings') { renderSettingsView(box); return; }
   if (state.view === 'mystats') { renderStatsView(box); return; }
 
-  const emptyCopy: Partial<Record<View, [string, string, string]>> = {
-    today: [ICO.today(24), '今天没有到期', '今天到期或已逾期的推进项会出现在这里。'],
-    plan: [ICO.plan(24), '还没有要安排的事', '在上方输入框写一句话，带时间就会排进时间轴。'],
-    todo: [ICO.todo(24), '待办是空的', '在上方输入框写一句话，回车立刻开始推进。'],
-    done: [ICO.done(24), '还没有已完成的事项', '推完的每一件事都会沉淀在这里。'],
-    archived: [ICO.archive(24), '归档是空的', '主动结束或超期自动归档的条目会放在这里。'],
+  const emptyCopy: Partial<Record<View, [string, string]>> = {
+    today: [ICO.today(24), '今日无到期事项'],
+    plan: [ICO.plan(24), '暂无计划'],
+    todo: [ICO.todo(24), '暂无待办'],
+    done: [ICO.done(24), '暂无已完成事项'],
+    archived: [ICO.archive(24), '暂无归档'],
   };
   const strip = state.view === 'today' ? stripHtml() : '';
   if (!state.pursuits.length) {
-    const [ico, title, detail] = emptyCopy[state.view] ?? [ICO.todo(24), '空的', ''];
+    const [ico, title] = emptyCopy[state.view] ?? [ICO.todo(24), '空的'];
     const bridge = state.view === 'today' ? todayBridge() : '';
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b><p>${detail}</p></div>${bridge}${strip}`;
+    box.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b></div>${bridge}${strip}`;
     return;
   }
 
@@ -963,7 +940,7 @@ function renderEditor() {
   const p = findPursuit(state.selected);
   const focused = document.activeElement as HTMLElement | null;
   if (p && focused && box.contains(focused) &&
-      (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA')) return;
+      focused.matches('input:not([type=checkbox]), textarea')) return;
 
   if (!p) {
     box.innerHTML = '';
@@ -993,11 +970,11 @@ function renderEditor() {
       <button type="button" class="btn icon-only sm" data-act="close-editor" title="收起详情 (Esc)" aria-label="收起详情">${ICO.close(16)}</button>
     </div>
     <div class="ed-body">
-      ${locked ? `<div class="ed-locked">${ICO.archive(15)}<span>已归档，只读。需要继续推进请点「克隆」新建一条。</span></div>` : ''}
+      ${locked ? `<div class="ed-locked">${ICO.archive(15)}<span>已归档 · 只读</span></div>` : ''}
       <div class="fld"><label for="f-text">事项内容</label>
         <textarea class="ed-title-input" id="f-text" rows="2"${ro}>${esc(p.text)}</textarea></div>
 
-      <div class="fld"><label for="f-project">项目 / 轨道 <span class="hint-inline">只用于计划页汇总，不额外提醒</span></label>
+      <div class="fld"><label for="f-project">项目</label>
         <input class="input" id="f-project" list="project-list" value="${esc(p.project ?? '')}" placeholder="例如：论文、装修" autocomplete="off"${ro}>
         <datalist id="project-list">${[...new Set(state.all.map((x) => x.project?.trim()).filter(Boolean))].map((n) => `<option value="${esc(n!)}"></option>`).join('')}</datalist></div>
 
@@ -1020,8 +997,7 @@ function renderEditor() {
           ${([['due', '截止当天'], ['d1', '提前 1 天'], ['d3', '提前 3 天'], ['d7', '提前 1 周'], ['now', '现在开始']] as Array<[StartLead, string]>)
             .map(([v, label]) => `<button type="button" data-start-lead="${v}" class="${lead === v ? 'on' : ''}"${ro}>${label}</button>`).join('')}
         </div>
-        <div class="hint">不产生额外提醒；到期仍按原规则提醒。除「现在开始」外都随截止时间移动；「现在开始」固定在创建时刻。</div>
-        ${rawLead === undefined ? '<div class="hint">当前服务端未返回这个字段，保存不会生效；请先更新服务端。</div>' : ''}
+        ${rawLead === undefined ? '<div class="hint">请更新服务端后再设置</div>' : ''}
       </div>
 
       <div class="fld"><label>步骤清单${p.steps.length ? `（${p.steps.filter((s) => s.state === 'done').length}/${p.steps.length}）` : ''}</label>
@@ -1032,15 +1008,15 @@ function renderEditor() {
               <input class="step-text" data-step-text="${esc(s.id)}" value="${esc(s.text)}" aria-label="步骤文字"${ro}>
               ${locked ? '' : `<button type="button" class="step-del" data-step-del="${esc(s.id)}" title="删除步骤" aria-label="删除步骤">${ICO.close(14)}</button>`}
             </div>`).join('')
-            : '<div class="hint">拆成 2–3 个可立刻动手的小步，推进阻力会小很多。</div>'}
+            : ''}
         </div>
         ${locked ? '' : `<div class="add-step">
-          <input class="input" id="new-step" placeholder="加一个步骤，回车添加">
+          <input class="input" id="new-step" placeholder="下一步">
           <button type="button" class="btn sm tonal" data-act="add-step">添加</button>
         </div>`}</div>
 
-      <div class="fld"><label for="f-note">备注与上下文</label>
-        <textarea class="input ed-textarea" id="f-note" rows="3" placeholder="补充背景、链接或关键线索"${ro}>${esc(p.note ?? '')}</textarea></div>
+      <div class="fld"><label for="f-note">备注</label>
+        <textarea class="input ed-textarea" id="f-note" rows="3"${ro}>${esc(p.note ?? '')}</textarea></div>
 
       <div class="fld"><label>重复规则</label>
         <button type="button" class="input trigger" id="f-freq" data-v="${freq}"${ro}>
@@ -1048,6 +1024,7 @@ function renderEditor() {
           <span class="trigger-arrow">${ICO.chevronDown(15)}</span></button>
         <div id="f-rule-extra" class="${locked ? 'ed-locked-block' : ''}" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
 
+      ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
       <div class="fld"><label>跟进历史</label>
         ${state.followups.length ? `<div class="fu-list">${state.followups.map((f) => `
           <div class="fu-row"><span class="mono">${esc(new Date(f.at).toLocaleString('zh-CN'))}</span>
@@ -1104,9 +1081,7 @@ function renderAll() {
   const hasDetail = !isFullPage && Boolean(findPursuit(state.selected));
   $<HTMLElement>('#body-grid')!.classList.toggle('wide', !hasDetail);
 
-  const v = VIEWS[state.view];
-  $<HTMLElement>('#vtitle')!.textContent = v.title;
-  $<HTMLElement>('#vsub')!.textContent = v.sub;
+  $<HTMLElement>('#vtitle')!.textContent = VIEWS[state.view];
 
   const listTop = document.querySelector<HTMLElement>('.list-scroll')?.scrollTop ?? 0;
   const editorTop = document.querySelector<HTMLElement>('.ed-body')?.scrollTop ?? 0;
@@ -1186,24 +1161,24 @@ function renderSettingsView(box: HTMLElement) {
         <button type="button" class="btn sm tonal" id="set-theme-btn"></button></div>
       <div class="set-row"><div><b>服务端地址</b><small>${esc(loadConfig().baseUrl || '未配置')} · <span id="set-conn" class="set-conn">连接中…</span> · 换地址会清掉当前登录</small></div>
         <button type="button" class="btn sm tonal" id="set-server">切换服务端</button></div>
-      <div class="set-row"><div><b>关闭主窗口</b><small>点击标题栏关闭按钮时的行为</small></div>
+      <div class="set-row"><div><b>关闭主窗口</b></div>
         <button type="button" class="input trigger" style="width:168px" id="set-close" data-v="${cb}"><span class="trigger-label">${cb === 'quit' ? '退出程序' : '隐藏到托盘'}</span><span class="trigger-arrow">${ICO.chevronDown(15)}</span></button></div>
-      ${isDesktop() ? `<div class="set-row"><div><b>快速记快捷键</b><small>全局生效，形如 Ctrl+Shift+Space；留空恢复默认</small></div>
+      ${isDesktop() ? `<div class="set-row"><div><b>快速记快捷键</b><small>留空恢复默认</small></div>
         <div style="display:flex;gap:8px;align-items:center">
           <input class="input mono" id="set-hotkey" style="width:168px" spellcheck="false" autocomplete="off">
           <button type="button" class="btn sm tonal" id="set-hotkey-save">保存</button>
           <span id="hotkey-msg" class="hint"></span>
         </div></div>` : ''}
-      ${isDesktop() ? `<div class="set-row"><div><b>开机自启</b><small>随系统登录静默进托盘</small></div>
+      ${isDesktop() ? `<div class="set-row"><div><b>开机自启</b><small>启动后最小化到托盘</small></div>
         <input type="checkbox" class="switch" id="set-auto"></div>` : ''}
-      <div class="set-row"><div><b>自动检查更新</b><small>开启后启动时和每 30 分钟检查一次，只提示不自动安装</small></div>
+      <div class="set-row"><div><b>自动检查更新</b><small>仅提示，不自动安装</small></div>
         <input type="checkbox" class="switch" id="set-auto-update"></div>
-      <div class="set-row"><div><b>关于 / 更新</b><small>版本信息、发行版地址与在线升级</small></div>
+      <div class="set-row"><div><b>关于 / 更新</b></div>
         <button type="button" class="btn sm ghost" id="set-about">打开关于</button></div>
     </section>
 
     <section class="set-card" id="set-pace">
-      <h2>推进节奏${isLocal() ? '（仅本机）' : '（所有设备同步生效）'}</h2>
+      <h2>推进节奏${isLocal() ? '（仅本机）' : '（跨设备同步）'}</h2>
       <div class="set-grid">
         <label>逾期多少天自动归档<input class="input" id="set-archive-days" type="number" min="1" value="${s.archiveAfterDays}"></label>
         <label>每日聚焦时刻<button type="button" class="input trigger" id="set-focus-at" data-v="${hhmmOfMin(s.focusAtMin)}"><span class="trigger-label mono">${hhmmOfMin(s.focusAtMin)}</span><span class="trigger-arrow">${ICO.clock(15)}</span></button></label>
@@ -1217,7 +1192,7 @@ function renderSettingsView(box: HTMLElement) {
     <section class="set-card">
       <h2>提醒与设备自检</h2>
       <div class="set-row">
-        <div><b>测试强 / 弱提醒表现</b><small>强提醒弹出不可关闭接管窗，弱提醒发送系统通知（不改真实数据）</small></div>
+        <div><b>测试提醒</b><small>强提醒需操作后关闭</small></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn sm tonal" data-test-strength="weak">测试弱提醒</button>
           <button type="button" class="btn sm tonal-hot" data-test-strength="strong">${ICO.bolt(13)}测试强提醒</button>
@@ -1244,7 +1219,7 @@ function renderSettingsView(box: HTMLElement) {
         <label>级别<button type="button" class="input trigger" id="log-level" data-v="info"><span class="trigger-label">info</span><span class="trigger-arrow">${ICO.chevronDown(15)}</span></button></label>
         <label>保留天数<input class="input" id="log-days" type="number" min="1" max="90" value="7"></label>
       </div>
-      <div class="set-row"><div><b>写入本地文件</b><small>按天写入应用数据目录下的 logs 文件夹</small></div>
+      <div class="set-row"><div><b>写入本地文件</b></div>
         <input type="checkbox" class="switch" id="log-enabled"></div>
       <div class="set-actions">
         <button type="button" class="btn sm tonal" id="log-save">保存日志设置</button>
@@ -1496,6 +1471,7 @@ function renderStatsView(box: HTMLElement) {
       <div class="stats">
         <div class="stat-hero" id="stat-hero">读取中…</div>
         <div class="stat-grid" id="stat-grid"></div>
+        <div id="deadline-board"></div>
         <h2 class="stat-title">最近 7 天推进走势</h2>
         <div class="bars" id="stat-days"></div>
       </div>`;
@@ -1508,6 +1484,8 @@ async function loadStats() {
   if (!hero) return;
   try {
     const s: MyStats = await api.myStats();
+    if (!hero.isConnected) return;
+    $<HTMLElement>('#deadline-board').innerHTML = delayBoard(state.all);
     hero.innerHTML = `
       <div><span class="big">${s.streakDays}</span><span class="unit">天连续推进</span></div>
       <div><span class="big">${s.completedThisWeek}</span><span class="unit">本周完成</span></div>
@@ -1783,21 +1761,7 @@ async function submitCapture(raw: string) {
 
 function askLater(id: string) {
   const p = findPursuit(id);
-  const now = serverNow();
-  openSnoozeDialog({
-    title: `延期「${(p?.text ?? '').slice(0, 20)}」`,
-    now,
-    onPick: (to) => void runFollowup(id, 'later', { to }),
-    onCustom: () => {
-      openDateTimePicker({
-        initial: p?.dueAt ?? now + 3600_000,
-        now,
-        modal: true,
-        title: '选择延期后的截止时间',
-        onPick: (to) => void runFollowup(id, 'later', { to }),
-      });
-    },
-  });
+  if (p) askDelay(p, runFollowup);
 }
 
 async function runFollowup(id: string, action: FollowupAction, extra: Record<string, unknown> = {}) {
@@ -1877,8 +1841,35 @@ async function confirmAndDelete(id: string) {
     .catch((e) => flash(msgOf(e)));
 }
 
+const savingSteps = new Set<string>();
+async function finishStep(id: string, step: string) {
+  if (savingSteps.has(id)) return;
+  savingSteps.add(id);
+  try {
+    localHandled.set(id, Date.now());
+    const { pursuit } = await api.updateStep(step, { state: 'done' });
+    if (control.current?.id === id) control.acknowledge('step');
+    if (dropTakeoverItem(id)) showTakeover();
+    await refresh();
+    const next = pursuit.steps.find(x => x.state !== 'done');
+    if (next) flash('下一步 · ' + next.text);
+    else if (pursuit.status === 'active' && await openConfirmDialog({
+      title: '所有步骤已完成', detail: '同时完成「' + pursuit.text + '」？',
+      confirmText: '完成事项', cancelText: '保留待办',
+    })) await runFollowup(id, 'done');
+  } catch (e) {
+    flash(msgOf(e));
+  } finally {
+    savingSteps.delete(id);
+  }
+}
+
 function onListClick(ev: Event) {
   const t = ev.target as HTMLElement;
+  const next = t.closest<HTMLElement>('[data-next]');
+  if (next) { void finishStep(next.dataset.id!, next.dataset.next!); return; }
+  const review = t.closest<HTMLElement>('[data-review]');
+  if (review) { void setViewAsync('todo', review.dataset.review!).then(() => selectPursuit(review.dataset.review!)); return; }
   const del = t.closest<HTMLElement>('[data-del]');
   if (del) { void confirmAndDelete(del.dataset.del!); return; }
   const fa = t.closest<HTMLElement>('[data-follow]');
@@ -1992,6 +1983,7 @@ function onEditorChange(ev: Event) {
   }
   if (t.dataset.step) {
     const stateName: StepState = t.checked ? 'done' : 'todo';
+    if (t.checked && state.selected) { void finishStep(state.selected, t.dataset.step); return; }
     void api.updateStep(t.dataset.step, { state: stateName })
       .then(refresh).catch((e) => flash(msgOf(e)));
   }
@@ -2092,7 +2084,7 @@ function openServerPanel() {
         <label class="fld"><span>服务端地址</span>
           <input class="input" id="sp-url" spellcheck="false" autocomplete="off" value="${esc(cfg.baseUrl)}"></label>
         <div class="login-row">
-          <span class="login-hint" id="sp-hint">同一账号的设备填同一个地址，就看同一份推进项</span>
+          <span class="login-hint" id="sp-hint"></span>
           <button type="button" class="btn sm tonal" id="sp-test">测试连接</button></div>
         <div class="srv-meta"><span>当前时钟偏差</span><span class="mono">${esc(skewStr)}</span></div>
         <div class="panel-err" id="sp-err"></div>
@@ -2102,7 +2094,6 @@ function openServerPanel() {
           <div class="mid-row">
             <input class="input mono mid-val" id="sp-mid" readonly value="读取中…">
             <button type="button" class="btn sm tonal" id="sp-copy">复制</button></div>
-          <div class="login-hint">签发 Agent 令牌时可选绑定这个 id。</div>
         </div>
       </form>
     </div>`;
@@ -2165,6 +2156,9 @@ function wireEvents() {
       });
     },
   );
+  listen<{ id: string; step: string }>('takeover:step', ({ payload }) => {
+    void finishStep(payload.id, payload.step);
+  });
   listen('takeover:next', () => {
     if (!lastTakeover) return;
     lastTakeover = {
@@ -2279,9 +2273,18 @@ function onRealtime(msg: ServerMessage) {
     case 'devices.changed':
       applyDevices(msg.devices);
       break;
+    case 'pursuit.stepped': {
+      const p = msg.pursuit;
+      const previous = findPursuit(p.id);
+      if (p.progressedAt && p.progressedAt > (previous?.progressedAt ?? 0)) {
+        control.dismissedElsewhere(p.id);
+        if (dropTakeoverItem(p.id)) showTakeover();
+      }
+      void refresh();
+      break;
+    }
     case 'pursuit.created':
     case 'pursuit.updated':
-    case 'pursuit.stepped':
       void refresh();
       break;
     case 'pursuit.followed':

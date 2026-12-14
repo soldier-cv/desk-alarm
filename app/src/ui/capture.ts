@@ -59,7 +59,7 @@ function renderParse(raw: string) {
   picked = parseInput(raw);
   syncStrengthUI();
   if (!raw.trim()) {
-    parse.innerHTML = `<span class="hint">例：明天 15:00 交周报 · 半小时后喝水 · https://...</span>`;
+    parse.textContent = '';
     return;
   }
   parse.innerHTML = `

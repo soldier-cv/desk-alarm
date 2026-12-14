@@ -233,6 +233,7 @@ try {
   console.log('\n步骤与拆解');
   const st = project.json.pursuit.steps[0];
   const stepDone = await api(`/steps/${st.id}`, { method: 'PATCH', token: ta, body: { state: 'done' } });
+  ok('记录实际推进时间', stepDone.json.pursuit?.progressedAt > 0);
   ok('勾选步骤完成', stepDone.status === 200);
   ok('进度随之变化', stepDone.json.pursuit?.progress > 0 && stepDone.json.pursuit.progress < 1,
     String(stepDone.json.pursuit?.progress));
@@ -267,6 +268,10 @@ try {
   const smaller = await api(`/pursuits/${projId}/followup`, { method: 'POST', token: ta, body: {
     action: 'smaller', version: later.json.pursuit.version, steps: ['先写第一段'],
   } });
+  const plan = smaller.json.pursuit;
+  ok('拆小不改截止和实际推进时间', plan?.dueAt === later.json.pursuit.dueAt && plan?.progressedAt === stepDone.json.pursuit.progressedAt);
+  ok('保留首次截止和改期原因', plan?.originalDue === project.json.pursuit.dueAt &&
+    plan?.dueChanges?.at(-1)?.reason === '明天再说' && plan.dueChanges.at(-1).to === plan.dueAt);
   ok('smaller 补了步骤', smaller.json.pursuit?.steps?.length === 4);
 
   const done = await api(`/pursuits/${projId}/followup`, { method: 'POST', token: ta, body: {
@@ -351,6 +356,17 @@ try {
   const cloneFuRows = await cloneFu.query('SELECT count(*)::int AS n FROM followups WHERE pursuit_id = $1', [cloneId]);
   ok('克隆项不复制跟进历史', cloneFuRows.rows[0]?.n === 0);
   await cloneFu.end();
+  const firstDue = Date.now() + 3600000;
+  const changeClone = (version, dueAt) => api(`/pursuits/${cloneId}`, {
+    method: 'PATCH', token: ta, body: { version, dueAt },
+  });
+  const first = (await changeClone(cloned.json.pursuit.version, firstDue)).json.pursuit;
+  ok('克隆首次设期建立独立基准', first?.originalDue === firstDue && first.dueChanges?.[0]?.from === null);
+  const moved = (await changeClone(first.version, firstDue + 60000)).json.pursuit;
+  const staleMove = await changeClone(first.version, firstDue + 120000);
+  const after = (await changeClone(moved.version, moved.dueAt)).json.pursuit;
+  ok('直接改期留痕，冲突和相同时间不重复记账', staleMove.status === 409 && after.originalDue === firstDue &&
+    after.dueChanges.length === 2 && after.dueChanges[1].from === firstDue && after.dueChanges[1].to === firstDue + 60000);
 
   const followups = await db();
   const fuRows = await followups.query('SELECT action FROM followups WHERE pursuit_id = $1 ORDER BY at', [projId]);
@@ -483,6 +499,8 @@ try {
     return r.json.pursuit?.dueAt > Date.now();
   }, '重复项排下一次');
   const repAfter = (await api(`/pursuits/${repId}`, { token: ta })).json.pursuit;
+  ok('自动换期重设原计划，不算延期', repAfter.originalDue === repAfter.dueAt &&
+    repAfter.cycleStart === 0 && repAfter.dueChanges.length === 0);
   ok('daily 下次约 1 天后', Math.abs(repAfter.dueAt - Date.now() - 86400_000) < 10_000,
     `diff=${repAfter.dueAt - Date.now()}`);
 

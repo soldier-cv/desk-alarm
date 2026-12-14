@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+- 精简页面说明和空状态，列表移除左侧色条与渐变，修复桌面勾选步骤后详情计数未刷新的问题。
+
+- 桌面和移动端在本地及联网模式记录改期历史，展示原计划准时率和反复延期事项，支持直接完成下一步。
+
 ## [v2.6.1] - 2026-12-13
 
 ### Fixed

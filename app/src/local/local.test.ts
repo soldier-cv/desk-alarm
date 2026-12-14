@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { delays, weekly } from './delays';
 import { alarmPlan, nextCheck, tick } from './engine';
 import { Conflict, create, empty, expand, followUp, mutate, query, validated } from './model';
 
@@ -187,4 +188,40 @@ it('导入先校验再确认，取消不写入，确认后使用目标库修订�
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe('本地延期复盘', () => {
+  it('直接改期、延期累计，提前不抵扣，拆小保留原计划', () => {
+    const { s, p } = setup();
+    const path = '/pursuits/' + p.id;
+    const move = (dueAt: number) => mutate(s, path, 'PATCH', { version: p.version, dueAt }, now);
+    move(now + min);
+    move(now);
+    followUp(s, p, { version: p.version, action: 'later', to: now + 3 * min, note: '等待反馈' }, now);
+    followUp(s, p, { version: p.version, action: 'smaller', steps: ['补充'] }, now);
+    expect(p.dueAt).toBe(now + 3 * min);
+    const snapshot = validated(JSON.parse(JSON.stringify(s)));
+    expect(snapshot.pursuits[0].dueChanges?.at(-1)?.reason).toBe('等待反馈');
+    const current = () => expand(s, p, now);
+    expect(delays(current())).toEqual({ count: 2, duration: 4 * min, stalled: true });
+    expect(weekly([current()], now).repeated).toHaveLength(1);
+    mutate(s, '/steps/' + s.steps[0].id, 'PATCH', { state: 'done' }, now + 1);
+    expect(delays(current()).stalled).toBe(false);
+    followUp(s, p, { version: p.version, action: 'done' }, now + min);
+    expect(weekly([current()], now + min)).toMatchObject({ rate: '0%', late: 1, postponed: 1, repeated: [] });
+  });
+  it('未知计划排除，提前完成仍算准时，重复换期不累计延期', () => {
+    const { s, p } = setup();
+    p.recurrence = { freq: 'daily' };
+    followUp(s, p, { version: p.version, action: 'later', to: now + min }, now);
+    tick(s, now + min);
+    expect(p.originalDue).toBe(p.dueAt);
+    expect(delays(expand(s, p, now)).count).toBe(0);
+    followUp(s, p, { version: p.version, action: 'done' }, now + min);
+    const current = expand(s, p, now);
+    expect(weekly([current], now + min).rate).toBe('100%');
+    delete p.originalDue;
+    const old = validated(s);
+    expect(weekly([expand(old, old.pursuits[0], now)], now + min)).toMatchObject({ rate: '—', unknown: 1 });
+  });
 });

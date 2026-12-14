@@ -1,5 +1,5 @@
 import {
-  actionsFor, defaultDueMs, levelForStrength, startAtOf,
+  actionsFor, levelForStrength, startAtOf,
   type FollowupRequest, type FocusResult, type Importance, type Pursuit, type PursuitStatus,
   type StartLead,
 } from '../../shared/types.js';
@@ -14,7 +14,7 @@ import {
 import { ackPendingForPursuit, createNudge } from './repo/nudges.js';
 import { insertFollowup } from './repo/followups.js';
 import {
-  getPursuit, listActiveUserIds, listPursuits, setDueAt, setImportance, setStatus,
+  getPursuit, listActiveUserIds, listPursuits, advanceCycle, planForChange, setImportance, setStatus,
 } from './repo/pursuits.js';
 import { claimWeeklyPlan, getSettings } from './repo/settings.js';
 import { completeAllSteps, insertSteps, replaceSteps } from './repo/steps.js';
@@ -88,7 +88,7 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
 
     if (p.recurrence) {
       const next = nextOccurrence(Math.max(p.dueAt, nowMs), p.recurrence);
-      if (next !== null) await setDueAt(p.id, userId, next);
+      if (next !== null) await advanceCycle(p.id, userId, next, p.version);
     }
   }
 
@@ -170,12 +170,11 @@ export async function followUp(
       break;
     case 'smaller':
       extraSteps = req.steps ?? [];
-      dueAt = new Date(followupDue(p, strength, nowMs, requested));
       break;
   }
 
   const nextLead: StartLead =
-    (req.action === 'later' || req.action === 'smaller') &&
+    req.action === 'later' &&
     p.startLead !== 'now' && startAtOf(p) <= nowMs ? 'now' : p.startLead;
 
   await tx(async (q) => {
@@ -185,14 +184,17 @@ export async function followUp(
     if (!cur) throw new Error('NOT_FOUND');
     if (cur.version !== req.version) throw new Error('VERSION_CONFLICT');
 
+    const plan = req.action === 'later' ? await planForChange(q, pursuitId, userId, dueAt, req.note ?? undefined) : null;
     await insertFollowup(q, pursuitId, userId, level, req.action, req.note ?? null);
     await ackPendingForPursuit(q, pursuitId, req.action);
     const n = await q.run(
       `UPDATE pursuits
-          SET status = $2, due_at = $3, completed_at = $4, start_lead = $5,
+          SET status = $2, due_at = CASE WHEN $8::jsonb IS NULL THEN due_at ELSE $3 END,
+              plan_history = COALESCE($8, plan_history), completed_at = $4, start_lead = $5,
+              progressed_at = CASE WHEN $2 = 'done' THEN now() ELSE progressed_at END,
               last_activity_at = now(), updated_at = now(), version = version + 1
         WHERE id = $1 AND user_id = $6 AND version = $7`,
-      [pursuitId, status, dueAt, completedAt, nextLead, userId, req.version],
+      [pursuitId, status, dueAt, completedAt, nextLead, userId, req.version, plan],
     );
     if (n === 0) throw new Error('VERSION_CONFLICT');
     // UI 拆小编辑器提交全量步骤（带增删改），MCP/Agent 仍按追加语义处理
@@ -212,10 +214,6 @@ export async function decompose(
 ): Promise<Pursuit> {
   const p = await getPursuit(pursuitId, userId);
   if (!p) throw new Error('NOT_FOUND');
-  const nowMs = now();
-  const dueAt = new Date(defaultDueMs(p.strength, nowMs));
-  const nextLead: StartLead =
-    p.startLead !== 'now' && startAtOf(p) <= nowMs ? 'now' : p.startLead;
   await tx(async (q) => {
     const cur = await q.one<{ id: string }>(
       'SELECT id FROM pursuits WHERE id = $1 AND user_id = $2', [pursuitId, userId],
@@ -223,9 +221,9 @@ export async function decompose(
     if (!cur) throw new Error('NOT_FOUND');
     await insertSteps(q, pursuitId, userId, texts);
     await q.run(
-      `UPDATE pursuits SET due_at = $3, start_lead = $4, last_activity_at = now(), updated_at = now(), version = version + 1
+      `UPDATE pursuits SET last_activity_at = now(), updated_at = now(), version = version + 1
         WHERE id = $1 AND user_id = $2`,
-      [pursuitId, userId, dueAt, nextLead],
+      [pursuitId, userId],
     );
   });
   return (await getPursuit(pursuitId, userId))!;

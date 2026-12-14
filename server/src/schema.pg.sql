@@ -187,3 +187,6 @@ ALTER TABLE pursuits DROP COLUMN IF EXISTS nature;
 ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS project text;
 -- 幂等升级：旧库补上提前出现在今日的展示字段
 ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS start_lead text NOT NULL DEFAULT 'due';
+
+ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS plan_history jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS progressed_at timestamptz;

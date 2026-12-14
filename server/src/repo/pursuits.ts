@@ -1,3 +1,4 @@
+import { changedPlan, type PlanHistory } from '../../../shared/deadline.js';
 import {
   defaultDueMs, importanceForStrength, strengthOfImportance,
   type Commitment, type CreatePursuitRequest, type EntryKind, type Importance,
@@ -18,6 +19,8 @@ interface PursuitRow {
   project: string | null;
   importance: number;
   due_at: Date | null;
+  plan_history: PlanHistory;
+  progressed_at: Date | null;
   start_lead: string;
   recurrence: RecurrenceRule | null;
   context: PursuitContext | null;
@@ -50,6 +53,9 @@ export function mapPursuit(row: any, steps: Step[], deviceIds: string[], nowMs: 
     strength: r.importance >= 3 ? 'strong' : 'weak',
     importance: r.importance as Importance,
     dueAt: toMs(r.due_at),
+    ...r.plan_history,
+    dueChanges: r.plan_history?.dueChanges ?? [],
+    progressedAt: toMs(r.progressed_at) ?? undefined,
     startLead: (r.start_lead as StartLead) ?? 'due',
     recurrence: r.recurrence ?? null,
     context: r.context ?? null,
@@ -143,8 +149,8 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
          (user_id, text, note, kind, url, path, project, importance, due_at, start_lead,
-          recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          recurrence, context, commitment, status, source, plan_history)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        RETURNING id`,
       [userId,
        req.text.trim(),
@@ -160,7 +166,7 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
        req.context ?? null,
        req.commitment ?? null,
        (req.status ?? 'active') as PursuitStatus,
-       'app'],
+       'app', { originalDue: dueAt.getTime() }],
     );
     if (!r) throw new Error('INSERT_FAILED');
     if (req.steps?.length) await insertSteps(q, r.id, userId, req.steps);
@@ -178,8 +184,8 @@ export async function clonePursuit(id: string, userId: string): Promise<Pursuit 
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
          (user_id, text, note, kind, url, path, project, importance, due_at, start_lead,
-          recurrence, context, commitment, status, source)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,'due',$9,$10,$11,'active',$12)
+          recurrence, context, commitment, status, source, plan_history)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,'due',$9,$10,$11,'active',$12,'{"originalDue":null}')
        RETURNING id`,
       [userId, src.text, src.note, src.kind, src.url, src.path, src.project,
         src.importance, src.recurrence, src.context, src.commitment, src.source],
@@ -192,6 +198,15 @@ export async function clonePursuit(id: string, userId: string): Promise<Pursuit 
     return r.id;
   });
   return (await getPursuit(newId, userId))!;
+}
+
+export async function planForChange(q: Tx, id: string, userId: string, due: Date | null, reason?: string) {
+  const row = await q.one<Pick<PursuitRow, 'due_at' | 'plan_history'>>(
+    'SELECT due_at, plan_history FROM pursuits WHERE id = $1 AND user_id = $2 FOR UPDATE',
+    [id, userId],
+  );
+  if (!row) return null;
+  return changedPlan(row.plan_history, toMs(row.due_at), toMs(due), Date.now(), reason);
 }
 
 export async function updatePursuit(
@@ -210,14 +225,23 @@ export async function updatePursuit(
     if ('project' in req) add('project', req.project?.trim() || null);
     if (req.strength !== undefined) add('importance', importanceForStrength(req.strength));
     else if (req.importance !== undefined) add('importance', req.importance);
-    if ('dueAt' in req) add('due_at', toDt(req.dueAt));
+    if ('dueAt' in req) {
+      const due = toDt(req.dueAt);
+      const history = await planForChange(q, id, userId, due);
+      if (!history) return false;
+      add('plan_history', history);
+      add('due_at', due);
+    }
     if ('startLead' in req) add('start_lead', req.startLead ?? 'due');
     if ('recurrence' in req) add('recurrence', req.recurrence);
     if ('context' in req) add('context', req.context);
     if ('commitment' in req) add('commitment', req.commitment);
     if (req.status !== undefined) {
       add('status', req.status);
-      if (req.status === 'done') add('completed_at', new Date());
+      if (req.status === 'done') {
+        add('completed_at', new Date());
+        sets.push('progressed_at = now()');
+      } else if (req.status !== 'archived') add('completed_at', null);
     }
     sets.push('version = version + 1', 'updated_at = now()');
 
@@ -245,6 +269,7 @@ export async function setStatus(
     const changed = await q.run(
       `UPDATE pursuits
           SET status = $2,
+              progressed_at = CASE WHEN $2 = 'done' THEN now() ELSE progressed_at END,
               completed_at = CASE WHEN $2 = 'done' THEN now() WHEN $2 = 'archived' THEN completed_at ELSE NULL END,
               last_activity_at = now(), version = version + 1, updated_at = now()
         WHERE id = $1 AND user_id = $3`,
@@ -267,11 +292,14 @@ export async function touchActivity(id: string, userId: string): Promise<void> {
   ));
 }
 
-export async function setDueAt(id: string, userId: string, dueAt: number): Promise<void> {
+export async function advanceCycle(id: string, userId: string, dueAt: number, version: number): Promise<void> {
   await tx((q) => q.run(
-    `UPDATE pursuits SET due_at = $3, last_activity_at = now(), updated_at = now()
-      WHERE id = $1 AND user_id = $2`,
-    [id, userId, toDt(dueAt)],
+    `UPDATE pursuits SET due_at = $3, last_activity_at = now(), updated_at = now(),
+        plan_history = plan_history || jsonb_build_object('originalDue', $4::bigint,
+          'cycleStart', COALESCE(jsonb_array_length(plan_history->'dueChanges'), 0)),
+        progressed_at = NULL
+      WHERE id = $1 AND user_id = $2 AND version = $5`,
+    [id, userId, toDt(dueAt), dueAt, version],
   ));
 }
 
