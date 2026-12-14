@@ -35,8 +35,36 @@ describe('SQLite 本地引擎', () => {
     const times = alarmPlan(s, start)[0].times;
     expect(times[0]).toBe(start + 7 * 60 * min);
     tick(s, times[0]);
-    expect(p.dueAt).toBe(times[1]);
-    expect(p.dueAt).toBe(new Date(2026, 1, 28, 7).getTime());
+    expect(p.dueAt).toBe(new Date(2026, 1, 28, 0).getTime());
+    expect(times[1]).toBe(new Date(2026, 1, 28, 7).getTime());
+    expect(alarmPlan(s, times[0])[0].times[0]).toBe(times[1]);
+  });
+  it('唤醒迟到不改变下次提醒的时分秒，跨多期也只补一次', () => {
+    const { s, p } = setup();
+    p.recurrence = { freq: 'daily' };
+    p.dueAt = now + 12345;
+    const wake = new Date(2026, 1, 3, 9, 31).getTime();
+    const next = new Date(2026, 1, 3, 10, 0, 12, 345).getTime();
+    expect(alarmPlan(s, wake)[0].times.slice(0, 2)).toEqual([wake, next]);
+    expect(tick(s, wake, true).messages[0]).toMatchObject({
+      t: 'welcome', overdue: [{ id: p.id, dueAt: now + 12345 }],
+    });
+    expect(p.dueAt).toBe(next);
+    expect(tick(s, wake + 1).messages).toEqual([]);
+    expect(s.nudges).toHaveLength(1);
+    expect(tick(s, next + 900).messages[0]).toMatchObject({ t: 'pursuit.nudge', pursuit: { dueAt: next } });
+    expect(p.dueAt).toBe(new Date(2026, 1, 4, 10, 0, 12, 345).getTime());
+    followUp(s, p, { action: 'done', version: p.version }, next + 1000);
+    expect(alarmPlan(s, next + 1000)).toEqual([]);
+  });
+  it('静音跨日补发后，今天的原定时间不变', () => {
+    const { s, p } = setup();
+    p.recurrence = { freq: 'daily' };
+    p.dueAt = new Date(2026, 0, 30, 23, 45).getTime();
+    const morning = new Date(2026, 0, 31, 7).getTime();
+    tick(s, morning);
+    expect(p.dueAt).toBe(new Date(2026, 0, 31, 23, 45).getTime());
+    expect(alarmPlan(s, morning)[0].times[0]).toBe(new Date(2026, 1, 1, 7).getTime());
   });
   it('截止和复催不会被空闲时的分钟扫描延后', () => {
     const { s, p } = setup();

@@ -490,8 +490,9 @@ try {
 
   /* ---------------------------------------------------------- 重复 */
   console.log('\n重复规则');
+  const originalTime = Date.now() - 1000;
   const rep = await api('/pursuits', { method: 'POST', token: ta, body: {
-    text: '每天吃药', recurrence: { freq: 'daily' }, dueAt: Date.now() - 1000,
+    text: '每天吃药', recurrence: { freq: 'daily' }, dueAt: originalTime,
   } });
   const repId = rep.json.pursuit.id;
   await waitUntil(async () => {
@@ -501,8 +502,30 @@ try {
   const repAfter = (await api(`/pursuits/${repId}`, { token: ta })).json.pursuit;
   ok('自动换期重设原计划，不算延期', repAfter.originalDue === repAfter.dueAt &&
     repAfter.cycleStart === 0 && repAfter.dueChanges.length === 0);
-  ok('daily 下次约 1 天后', Math.abs(repAfter.dueAt - Date.now() - 86400_000) < 10_000,
-    `diff=${repAfter.dueAt - Date.now()}`);
+  const tomorrow = new Date(originalTime);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  ok('daily 下次保留原定时分秒', repAfter.dueAt === tomorrow.getTime());
+  const delivered = await cb.waitFor('pursuit.nudge', 5000, repId);
+  ok('周期提醒投递本次截止，而非下一次', delivered?.pursuit.dueAt === originalTime);
+
+  const backlog = await db();
+  try {
+    // 固定在重试等待期内，避免依赖轮转器与 PATCH 的先后顺序。
+    const queued = await backlog.query(
+      'INSERT INTO nudges (user_id, pursuit_id, fire_key, level, channel, reason, last_attempt_at) ' +
+      "SELECT user_id, id, $2, 2, 'notification', '测试改期', now() + interval '1 hour' FROM pursuits WHERE id = $1 RETURNING id",
+      [repId, 'weak-due-' + (originalTime - 86400000)],
+    );
+    const stateOf = async () => (await backlog.query('SELECT state FROM nudges WHERE id = $1', [queued.rows[0].id])).rows[0]?.state;
+    const schedule = (version, dueAt) => api('/pursuits/' + repId, { method: 'PATCH', token: ta, body: { version, dueAt } });
+    const same = await schedule(repAfter.version, repAfter.dueAt);
+    const conflict = await schedule(repAfter.version, repAfter.dueAt + 60000);
+    ok('同值保存与冲突不撤销有效投递', same.status === 200 && conflict.status === 409 && await stateOf() === 'pending');
+    const rescheduled = await schedule(same.json.pursuit.version, repAfter.dueAt + 60000);
+    ok('直接改期撤销旧的待投递提醒', rescheduled.status === 200 && await stateOf() === 'acked');
+  } finally {
+    await backlog.end();
+  }
 
   /* -------------------------------------------------------- 乐观锁 */
   console.log('\n并发修改');

@@ -2,7 +2,7 @@ import { driveTick, engineStats } from './drive.js';
 import { env } from './env.js';
 import { log } from './log.js';
 import { getPursuit } from './repo/pursuits.js';
-import { markAcked, markDelivered, markFailed, takePending, type PendingNudge } from './repo/nudges.js';
+import { markAcked, markDelivered, markFailed, stillPending, takePending, type PendingNudge } from './repo/nudges.js';
 import { send as sendNudge } from './transport/index.js';
 import { hub } from './hub.js';
 
@@ -39,6 +39,17 @@ async function rotate(): Promise<void> {
           await markAcked(n.id, pursuit.status);
           continue;
         }
+        // 自动换期已写入下次截止，本次弹窗必须展示这条提醒自己的截止。
+        const key = /^(strong|weak)-due-(-?\d+)(?:-r\d+)?$/.exec(n.fire_key);
+        if (key) {
+          const due = Number(key[2]);
+          if (key[1] !== pursuit.strength || (due !== pursuit.dueAt && !pursuit.recurrence)) {
+            await markAcked(n.id, 'rescheduled');
+            continue;
+          }
+          pursuit.dueAt = due;
+        }
+        if (!await stillPending(n.id)) continue;
         // device_id 为 null 表示「推送范围=全部在线设备」。一台都不在线时保持 pending，
         // 否则会 markDelivered 让这条永远进不了 missed，用户再也收不到
         if (!deviceId) {

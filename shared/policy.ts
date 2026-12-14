@@ -137,6 +137,17 @@ export function nextOccurrence(fromMs: number, rule: RecurrenceRule): number | n
   return d.getTime();
 }
 
+// 迟到或静音只改变本次投递时刻。跨过多个周期时跳过漏掉的档，不从实际唤醒时间重新排期。
+export function nextScheduledDue(due: number, rule: RecurrenceRule, now: number): number | null {
+  let cursor = due;
+  while (true) {
+    const next = nextOccurrence(cursor, rule);
+    if (next === null || !(next > cursor)) return null;
+    if (next > now) return next;
+    cursor = next;
+  }
+}
+
 export function byDue(a: Pursuit, b: Pursuit): number {
   if (a.dueAt === null) return b.dueAt === null ? 0 : 1;
   if (b.dueAt === null) return -1;
@@ -158,7 +169,7 @@ function nextDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requeste
 
 export function followupDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requested: number): number {
   if (p.recurrence && !Number.isFinite(requested)) {
-    return nextOccurrence(Math.max(p.dueAt ?? nowMs, nowMs), p.recurrence) ?? nextDue(p, strength, nowMs, requested);
+    return nextScheduledDue(p.dueAt ?? nowMs, p.recurrence, nowMs) ?? nextDue(p, strength, nowMs, requested);
   }
   return nextDue(p, strength, nowMs, requested);
 }

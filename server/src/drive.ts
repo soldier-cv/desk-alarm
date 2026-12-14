@@ -8,7 +8,7 @@ import { hub } from './hub.js';
 import { log } from './log.js';
 import {
   byDue, channelFor, followupDue, weeklyPlan, mondayOf, nudgeFor, expired,
-  focusReason, inQuietHours, nextOccurrence, overdueDurationText,
+  focusReason, inQuietHours, nextScheduledDue, overdueDurationText,
   suggestNextStep, WEAK_DIGEST_INTERVAL_MS,
 } from './policy.js';
 import { ackPendingForPursuit, createNudge } from './repo/nudges.js';
@@ -83,13 +83,26 @@ async function driveUser(userId: string, nowMs: number): Promise<{ active: numbe
 
     const deviceId = p.deviceIds.find((id) => hub.isOnline(id)) ?? null;
     const { fireKey, reason } = nudgeFor(strength, p.dueAt, nowMs);
-    await createNudge(userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
-    if (strength === 'weak' && overdueMs >= WEAK_DIGEST_INTERVAL_MS) digestCandidates.push(p);
-
-    if (p.recurrence) {
-      const next = nextOccurrence(Math.max(p.dueAt, nowMs), p.recurrence);
-      if (next !== null) await advanceCycle(p.id, userId, next, p.version);
-    }
+    const due = p.dueAt;
+    const aggregate = strength === 'weak' && overdueMs >= WEAK_DIGEST_INTERVAL_MS;
+    const valid = await tx(async (q) => {
+      // 快照可能早于用户改期。锁住原截止，确保写入提醒和自动换期要么一起成功，要么一起放弃。
+      const current = await q.one(
+        "SELECT 1 FROM pursuits WHERE id = $1 AND user_id = $2 AND version = $3 AND due_at = $4 AND status = 'active' FOR UPDATE",
+        [p.id, userId, p.version, toDt(due)],
+      );
+      if (!current) return false;
+      if (p.recurrence) {
+        await ackPendingForPursuit(q, p.id, 'next-cycle');
+        const next = nextScheduledDue(due, p.recurrence, nowMs);
+        if (next !== null) await advanceCycle(q, p.id, userId, next, p.version);
+      }
+      if (!aggregate || (p.recurrence && !hub.hasOnline(userId))) {
+        await createNudge(q, userId, p.id, deviceId, level, channelFor(strength), reason, fireKey);
+      }
+      return true;
+    });
+    if (valid && aggregate) digestCandidates.push(p);
   }
 
   if (!quiet && digestCandidates.length > 0 && hub.hasOnline(userId)) {
@@ -179,7 +192,7 @@ export async function followUp(
 
   await tx(async (q) => {
     const cur = await q.one<{ version: number }>(
-      'SELECT version FROM pursuits WHERE id = $1 AND user_id = $2', [pursuitId, userId],
+      'SELECT version FROM pursuits WHERE id = $1 AND user_id = $2 FOR UPDATE', [pursuitId, userId],
     );
     if (!cur) throw new Error('NOT_FOUND');
     if (cur.version !== req.version) throw new Error('VERSION_CONFLICT');
@@ -194,7 +207,7 @@ export async function followUp(
               progressed_at = CASE WHEN $2 = 'done' THEN now() ELSE progressed_at END,
               last_activity_at = now(), updated_at = now(), version = version + 1
         WHERE id = $1 AND user_id = $6 AND version = $7`,
-      [pursuitId, status, dueAt, completedAt, nextLead, userId, req.version, plan],
+      [pursuitId, status, dueAt, completedAt, nextLead, userId, req.version, plan?.history ?? null],
     );
     if (n === 0) throw new Error('VERSION_CONFLICT');
     // UI 拆小编辑器提交全量步骤（带增删改），MCP/Agent 仍按追加语义处理

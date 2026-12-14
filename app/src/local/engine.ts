@@ -4,7 +4,7 @@ import {
   expired,
   inQuietHours,
   mondayOf,
-  nextOccurrence,
+  nextScheduledDue,
   nudgeFor,
   weeklyPlan,
   WEAK_DIGEST_INTERVAL_MS as bucketMs,
@@ -67,7 +67,7 @@ export function tick(s: State, now: number, resume = false) {
       s.nudges.push({ id, pursuitId: p.id, at: now, pending: true });
       changed = true;
       if (p.recurrence) {
-        p.dueAt = nextOccurrence(Math.max(now, due), p.recurrence);
+        p.dueAt = nextScheduledDue(due, p.recurrence, now);
         p.originalDue = p.dueAt;
         p.cycleStart = p.dueChanges?.length ?? 0;
         delete p.progressedAt;
@@ -166,7 +166,7 @@ export function alarmPlan(s: State, now: number) {
       if (!seen.has(id) && (strong || at - due < bucketMs)) times.push(at);
       if (p.recurrence) {
         if (!strong && at - due >= bucketMs) addDigest(at);
-        due = nextOccurrence(at, p.recurrence) ?? Infinity;
+        due = nextScheduledDue(due, p.recurrence, at) ?? Infinity;
         continue;
       }
       if (strong) {

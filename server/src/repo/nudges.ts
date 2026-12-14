@@ -36,27 +36,25 @@ function mapNudge(r: NudgeRow): Nudge {
 }
 
 export async function createNudge(
-  userId: string, pursuitId: string, deviceId: string | null,
+  q: Tx, userId: string, pursuitId: string, deviceId: string | null,
   level: NudgeLevel, channel: NudgeChannel, reason: string, fireKey: string,
 ): Promise<Nudge | null> {
-  return tx(async (q) => {
-    // device_id 为 NULL 时唯一约束不生效，必须自己查一次才能保证幂等
-    if (deviceId === null) {
-      const hit = await q.one<{ id: number }>(
-        `SELECT id FROM nudges WHERE pursuit_id = $1 AND device_id IS NULL AND fire_key = $2`,
-        [pursuitId, fireKey],
-      );
-      if (hit) return null;
-    }
-    const r = await q.one<NudgeRow>(
-      `INSERT INTO nudges (user_id, pursuit_id, device_id, fire_key, level, channel, reason)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (pursuit_id, device_id, fire_key) DO NOTHING
-       RETURNING *`,
-      [userId, pursuitId, deviceId, fireKey, level, channel, reason],
+  // device_id 为 NULL 时唯一约束不生效，必须自己查一次才能保证幂等
+  if (deviceId === null) {
+    const hit = await q.one<{ id: number }>(
+      `SELECT id FROM nudges WHERE pursuit_id = $1 AND device_id IS NULL AND fire_key = $2`,
+      [pursuitId, fireKey],
     );
-    return r ? mapNudge(r) : null;
-  });
+    if (hit) return null;
+  }
+  const r = await q.one<NudgeRow>(
+    `INSERT INTO nudges (user_id, pursuit_id, device_id, fire_key, level, channel, reason)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (pursuit_id, device_id, fire_key) DO NOTHING
+     RETURNING *`,
+    [userId, pursuitId, deviceId, fireKey, level, channel, reason],
+  );
+  return r ? mapNudge(r) : null;
 }
 
 export async function takePending(limit: number): Promise<Nudge[]> {
@@ -73,6 +71,11 @@ export async function takePending(limit: number): Promise<Nudge[]> {
     fire_key: r.fire_key,
     attempts: r.attempts,
   }));
+}
+
+// 轮转器取出一批后，前面的投递可能已耗时，不能把批次快照当作当前状态。
+export async function stillPending(id: number): Promise<boolean> {
+  return (await rows("SELECT 1 FROM nudges WHERE id = $1 AND state = 'pending'", [id])).length > 0;
 }
 
 export async function markDelivered(id: number): Promise<void> {

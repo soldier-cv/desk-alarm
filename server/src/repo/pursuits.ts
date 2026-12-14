@@ -6,6 +6,7 @@ import {
   type Step, type UpdatePursuitRequest,
 } from '../../../shared/types.js';
 import { one, rows, toDt, toMs, tx, type Tx } from '../db.js';
+import { ackPendingForPursuit } from './nudges.js';
 import { completeAllSteps, insertSteps, mapStep, type StepRow } from './steps.js';
 
 interface PursuitRow {
@@ -206,13 +207,15 @@ export async function planForChange(q: Tx, id: string, userId: string, due: Date
     [id, userId],
   );
   if (!row) return null;
-  return changedPlan(row.plan_history, toMs(row.due_at), toMs(due), Date.now(), reason);
+  const from = toMs(row.due_at), to = toMs(due);
+  return { history: changedPlan(row.plan_history, from, to, Date.now(), reason), moved: from !== to };
 }
 
 export async function updatePursuit(
   id: string, userId: string, req: UpdatePursuitRequest,
 ): Promise<Pursuit | null> {
   const changed = await tx(async (q) => {
+    let moved = false;
     const sets: string[] = [];
     const params: unknown[] = [id];
     const add = (col: string, value: unknown) => {
@@ -227,9 +230,10 @@ export async function updatePursuit(
     else if (req.importance !== undefined) add('importance', req.importance);
     if ('dueAt' in req) {
       const due = toDt(req.dueAt);
-      const history = await planForChange(q, id, userId, due);
-      if (!history) return false;
-      add('plan_history', history);
+      const plan = await planForChange(q, id, userId, due);
+      if (!plan) return false;
+      moved = plan.moved;
+      add('plan_history', plan.history);
       add('due_at', due);
     }
     if ('startLead' in req) add('start_lead', req.startLead ?? 'due');
@@ -252,6 +256,7 @@ export async function updatePursuit(
       params,
     );
     if (n === 0) return false;
+    if (moved) await ackPendingForPursuit(q, id, 'rescheduled');
     if (req.deviceIds !== undefined) await replaceDevices(q, id, userId, req.deviceIds);
     if (req.status === 'done' || req.status === 'archived') {
       await completeAllSteps(q, id, userId);
@@ -292,15 +297,15 @@ export async function touchActivity(id: string, userId: string): Promise<void> {
   ));
 }
 
-export async function advanceCycle(id: string, userId: string, dueAt: number, version: number): Promise<void> {
-  await tx((q) => q.run(
+export async function advanceCycle(q: Tx, id: string, userId: string, dueAt: number, version: number): Promise<void> {
+  await q.run(
     `UPDATE pursuits SET due_at = $3, last_activity_at = now(), updated_at = now(),
         plan_history = plan_history || jsonb_build_object('originalDue', $4::bigint,
           'cycleStart', COALESCE(jsonb_array_length(plan_history->'dueChanges'), 0)),
         progressed_at = NULL
       WHERE id = $1 AND user_id = $2 AND version = $5`,
     [id, userId, toDt(dueAt), dueAt, version],
-  ));
+  );
 }
 
 export async function setImportance(
