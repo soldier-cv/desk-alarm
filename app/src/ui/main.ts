@@ -1765,14 +1765,44 @@ function askLater(id: string) {
   if (p) askDelay(p, runFollowup);
 }
 
-async function runFollowup(id: string, action: FollowupAction, extra: Record<string, unknown> = {}) {
+const submittingTakeovers = new Set<string>();
+
+function reconcileTakeover(original: Pursuit, latest?: Pursuit) {
+  const index = takeoverQueue.findIndex((p) => p.id === original.id && p.version === original.version);
+  if (index < 0) return;
+  if (latest && latest.id === original.id && latest.status === 'active' && latest.strength === 'strong'
+      && latest.dueAt !== null && latest.dueAt <= serverNow()) {
+    takeoverQueue[index] = latest;
+    takeoverReason = '这条提醒已变更，请核对后重新操作';
+  } else {
+    dropTakeoverItem(original.id);
+  }
+  showTakeover();
+}
+
+async function handleTakeover(id: string, version: number, submit: (target: Pursuit) => Promise<void>) {
+  const active = lastTakeover?.items[lastTakeover.index];
+  if (active?.id !== id || active.version !== version || submittingTakeovers.has(id)) return;
+  const queued = takeoverQueue.find((p) => p.id === id);
+  if (!queued || queued.version !== version) return;
+  const known = state.all.find((p) => p.id === id) ?? findPursuit(id);
+  if (known && known.version > version) {
+    reconcileTakeover(active, known);
+    return;
+  }
+  submittingTakeovers.add(id);
+  try { await submit(active); }
+  finally { submittingTakeovers.delete(id); }
+}
+
+async function runFollowup(id: string, action: FollowupAction, extra: Record<string, unknown> = {}, takeover?: Pursuit) {
   if (id.startsWith('test-')) {
     if (control.current?.id === id) control.acknowledge(action);
     if (dropTakeoverItem(id)) showTakeover();
     flash('测试提醒已处理（不会改你的数据）');
     return;
   }
-  const p = findPursuit(id);
+  const p = takeover ?? findPursuit(id);
   if (!p && !extra.silent) { flash('这条已经不在了'); return; }
   if (p && !actionsFor(p.status).includes(action)) {
     flash('当前状态不允许这个操作');
@@ -1805,6 +1835,12 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
     if (dropTakeoverItem(id)) showTakeover();
     void refresh();
   } catch (e) {
+    if (takeover && e instanceof ApiError && (e.status === 404 || (e.status === 409 && e.current))) {
+      reconcileTakeover(takeover, e.current);
+      void refresh();
+      return;
+    }
+    if (takeover) send('takeover:error', { id, version, message: '未能提交：' + msgOf(e) });
     if (e instanceof ApiError && e.status === 409) {
       flash('这条刚在别的设备上改过，已刷新为最新内容');
       void refresh();
@@ -2148,20 +2184,24 @@ function openServerPanel() {
 
 function wireEvents() {
   if (!hasTauri()) return;
-  listen<{ pursuitId: string; action: FollowupAction; note?: string; to?: number; steps?: string[]; stepEdits?: StepEdit[] }>(
-    'takeover:action', async (ev) => {
-      const { pursuitId, action, note, to, steps, stepEdits } = ev.payload;
-      await runFollowup(pursuitId, action, {
-        ...(note ? { note } : {}), ...(to ? { to } : {}),
-        ...(steps ? { steps } : {}), ...(stepEdits ? { stepEdits } : {}),
-      });
+  listen<{ pursuitId: string; version: number; action: FollowupAction; note?: string; to?: number; steps?: string[]; stepEdits?: StepEdit[] }>(
+    'takeover:action', async ({ payload }) => {
+      const { pursuitId, action, version, ...extra } = payload;
+      await handleTakeover(pursuitId, version, (target) => runFollowup(pursuitId, action, extra, target));
     },
   );
-  listen<{ id: string; step: string }>('takeover:step', ({ payload }) => {
-    void finishStep(payload.id, payload.step);
+  listen<{ id: string; version: number; step: string }>('takeover:step', async ({ payload }) => {
+    const { id, version, step } = payload;
+    await handleTakeover(id, version, async (target) => {
+      if (target.steps.find((s) => s.state !== 'done')?.id !== step) return;
+      if (id.startsWith('test-')) await runFollowup(id, 'done');
+      else await finishStep(id, step);
+    });
   });
-  listen('takeover:next', () => {
-    if (!lastTakeover) return;
+  listen<{ id: string; version: number }>('takeover:next', ({ payload }) => {
+    if (!lastTakeover || submittingTakeovers.has(payload.id)) return;
+    const active = lastTakeover.items[lastTakeover.index];
+    if (active?.id !== payload.id || active.version !== payload.version) return;
     lastTakeover = {
       ...lastTakeover,
       index: Math.min(lastTakeover.index + 1, lastTakeover.items.length - 1),

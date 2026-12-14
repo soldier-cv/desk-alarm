@@ -93,22 +93,30 @@ function renderActions(p: Payload) {
     ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
     <button type="button" class="btn danger tk-archive" data-act="archive">${ICO.archive(16)}<span>归档</span></button>`;
 
-  const now = serverNow();
   el.snooze.innerHTML = `
     <span class="lb">${ICO.clock(14)} 推迟到</span>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${now + 30 * 60_000}">30 分钟后</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${now + 60 * 60_000}">1 小时后</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${now + 120 * 60_000}">2 小时后</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${dayAfter(1)}">明天 9:00</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${dayAfter(3)}">3 天后</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-to="${dayAfter(7)}">下周</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-minutes="30">30 分钟后</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-minutes="60">1 小时后</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-minutes="120">2 小时后</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-days="1">明天 9:00</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-days="3">3 天后</button>
+    <button type="button" class="btn sm ghost" data-act="later" data-days="7">下周</button>
     <button type="button" class="btn sm tonal" data-act="later-custom">自定义…</button>`;
 }
 
+function isCurrent(target: Pursuit) {
+  const active = item();
+  return active?.id === target.id && active.version === target.version;
+}
+
 function render(p: Payload) {
+  const previous = item();
   current = p;
   const it = item();
   if (!it) return;
+  const cancel = previous && !isCurrent(previous)
+    ? document.querySelector<HTMLButtonElement>('#wd-cancel, .dp-pop [data-dp="cancel"]') : null;
+  cancel?.click();
   startedAt = Date.now();
 
   el.root.classList.remove('entering');
@@ -162,6 +170,7 @@ function render(p: Payload) {
   el.stage.textContent = p.muted
     ? '静音时段内，窗口即将自动收起'
     : (p.reason || '到点了，先给它一个明确去向');
+  if (cancel) el.stage.textContent = '原提醒已变更，已取消编辑，请核对当前事项';
   el.stage.setAttribute('data-stage', 'banner');
 
   renderActions(p);
@@ -176,53 +185,67 @@ function render(p: Payload) {
   if (p.muted) window.setTimeout(() => void invoke('hide_takeover'), 4000);
 }
 
-async function send(action: FollowupAction, extra: Record<string, unknown> = {}) {
-  const it = item();
-  if (!it) return;
-  await emit('takeover:action', {
-    pursuitId: it.id,
-    action,
-    version: it.version,
-    ...extra,
-  });
+async function send(it: Pursuit, action: FollowupAction, extra: Record<string, unknown> = {}) {
+  if (!isCurrent(it)) {
+    el.stage.textContent = '原提醒已变更，未提交，请核对当前事项';
+    return;
+  }
+  if (action === 'later' && !(Number(extra.to) > serverNow())) {
+    el.stage.textContent = '请选择未来的推迟时间';
+    return;
+  }
+  try {
+    await emit('takeover:action', { ...extra, pursuitId: it.id, version: it.version, action });
+  } catch {
+    if (isCurrent(it)) el.stage.textContent = '未能提交，请重试';
+  }
 }
 
-async function askSteps() {
-  const it = item();
-  if (!it) return;
+async function askSteps(it: Pursuit) {
   const initial = it.steps.length
     ? it.steps.map((s) => ({ id: s.id, text: s.text }))
     : [{ text: it.text }];
   const edits = await openStepsDialog(initial);
   if (!edits) return;
-  await send('smaller', { stepEdits: edits });
+  await send(it, 'smaller', { stepEdits: edits });
 }
 
-async function act(kind: string, anchor: HTMLElement, to?: number) {
+// 队列可能在两次鼠标点击之间换掉按钮，浏览器不一定把第二次计作双击。
+let lastActivation = -Infinity;
+async function act(kind: string, anchor: HTMLElement) {
   const it = item();
   if (!it) return;
+  const now = performance.now();
+  if (now - lastActivation < 400) return;
+  lastActivation = now;
   switch (kind) {
     case 'step': {
       const step = it.steps.find(x => x.state !== 'done');
-      if (step) await emit('takeover:step', { id: it.id, step: step.id });
+      if (step) await emit('takeover:step', { id: it.id, version: it.version, step: step.id });
       break;
     }
-    case 'done': await send('done'); break;
-    case 'smaller': await askSteps(); break;
-    case 'later': if (to) await send('later', { to }); break;
+    case 'done': await send(it, 'done'); break;
+    case 'smaller': await askSteps(it); break;
+    case 'later': {
+      const to = anchor.dataset.minutes
+        ? serverNow() + Number(anchor.dataset.minutes) * 60_000
+        : dayAfter(Number(anchor.dataset.days));
+      await send(it, 'later', { to });
+      break;
+    }
     case 'later-custom':
       openDateTimePicker({
-        initial: it.dueAt ?? serverNow() + 3600_000,
+        initial: serverNow() + 3600_000,
         now: serverNow(),
         anchor,
         title: '自定义推迟时间',
-        onPick: (at) => void send('later', { to: at }),
+        onPick: (at) => void send(it, 'later', { to: at }),
       });
       break;
-    case 'archive': await send('archive'); break;
+    case 'archive': await send(it, 'archive'); break;
     case 'next':
       if (current && current.index < current.items.length - 1) {
-        await emit('takeover:next', {});
+        await emit('takeover:next', { id: it.id, version: it.version });
       }
       break;
     case 'open':
@@ -233,19 +256,30 @@ async function act(kind: string, anchor: HTMLElement, to?: number) {
 
 document.addEventListener('click', (ev) => {
   const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
-  if (b) void act(b.dataset.act!, b, b.dataset.to ? Number(b.dataset.to) : undefined);
+  if (b && ev.detail <= 1) void act(b.dataset.act!, b);
 });
 
 // Esc 不结束强提醒，且当有弹窗打开时先交由弹窗处理
 document.addEventListener('keydown', (ev) => {
-  if (document.querySelector('.md-mask, .dp-pop')) return;
+  if (ev.defaultPrevented || ev.isComposing || document.querySelector('.md-mask, .dp-pop')) return;
   if (ev.key === 'Enter' && item()) {
+    if (ev.repeat) { ev.preventDefault(); return; }
+    // 按钮的 Enter 由浏览器派发 click，否则会同时触发「完成整项」。
+    if (ev.target !== document.body && ev.target !== el.root && ev.target !== document.documentElement) return;
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    ev.preventDefault();
     void act('done', el.root);
   }
   if (ev.key === 'Escape') {
     void emit('takeover:close-blocked', {});
     el.root.classList.add('shake');
   }
+});
+
+el.stage.setAttribute('role', 'status');
+listen<{ id: string; version: number; message: string }>('takeover:error', ({ payload }) => {
+  const active = item();
+  if (active?.id === payload.id && active.version === payload.version) el.stage.textContent = payload.message;
 });
 
 listen<Payload>('takeover:show', (ev) => render(ev.payload));
