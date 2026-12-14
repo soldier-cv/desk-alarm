@@ -696,10 +696,16 @@ class DeskAlarmKeepAliveService : Service() {
                 .setAutoCancel(level != 4)
                 .setOngoing(level == 4)
             if (level == 4) {
+                val redacted = NotificationCompat.Builder(this, CH_STRONG)
+                    .setSmallIcon(R.drawable.ic_stat_notify)
+                    .setContentTitle("DeskAlarm · 强提醒")
+                    .setContentText("解锁后查看")
+                    .build()
                 builder
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(redacted)
                 if (fullScreen) builder.setFullScreenIntent(content, true)
             }
             try { nm.notify(nid, builder.build()) } catch (_: Exception) {}
@@ -754,13 +760,19 @@ class DeskAlarmKeepAliveService : Service() {
             c.description = "保持提醒连接，关闭后锁屏可能收不到提醒"
             nm.createNotificationChannel(c)
         }
-        if (nm.getNotificationChannel(CH_STRONG) == null) {
+        val strong = nm.getNotificationChannel(CH_STRONG)
+        val description = "需要立即处理的提醒，锁屏内容按系统隐私设置显示"
+        if (strong == null) {
             val c = NotificationChannel(CH_STRONG, "强提醒", NotificationManager.IMPORTANCE_HIGH)
-            c.description = "需要立即处理的提醒，响铃震动，锁屏可见"
+            c.description = description
             c.enableVibration(true)
             c.vibrationPattern = longArrayOf(0, 300, 200, 300)
-            c.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            c.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             nm.createNotificationChannel(c)
+        } else if (strong.description != description) {
+            // 不删除或重建旧渠道，以免丢失用户设置的提示音、静音及锁屏偏好。
+            strong.description = description
+            nm.createNotificationChannel(strong)
         }
         if (nm.getNotificationChannel(CH_WEAK) == null) {
             val c = NotificationChannel(CH_WEAK, "轻提醒", NotificationManager.IMPORTANCE_LOW)
