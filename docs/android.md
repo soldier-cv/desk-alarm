@@ -8,10 +8,12 @@ Android 端的差异：
 
 1. **后台保活与锁屏即时到达**：`DeskAlarmKeepAliveService` 是常驻前台服务，但**不再常开连接**：平时只挂一个精确闹钟，到下一条截止前 45 秒醒一次、或每 10 分钟醒一次同步、免打扰整段睡。醒着时它自己连 `/stream`、自己弹通知；锁屏后 WebView 的 JS 会被系统冻结，所以连接和通知必须在原生层。登录成功后 JS 通过 `plugin:push|start` 把服务端地址和 token 交给它。JS 侧仍保留一条 WS 只用于界面同步和前台强提醒模态，**不再弹系统通知**（避免和原生重复）。原生服务认 `pursuit.nudge`（L2 轻提醒、L4 强提醒常驻通知）、`pursuit.overdue_digest`（弱提醒每 3 小时汇总）、`pursuit.followed` / `pursuit.deleted`（清通知）和 `welcome` 里的 `overdue` / `due` / `overdueStrong`；逾期复催的档位与文案都由服务端给，手机只比较文案变没变，不复刻阶梯。完整模型见 `docs/wake-plan.md`。不依赖 Google 服务，国产 ROM 可用
 2. **机器指纹**：`machine_id()` 在 Android 上读 `ro.serialno` 等系统属性，不是 Windows 注册表
-3. **无设备锁定 / PIN**：桌面和移动端都不提供设备锁定与 PIN，锁屏后照常接收提醒。
+3. **无设备锁定 / PIN**：桌面和移动端都不提供设备锁定与 PIN，锁屏提醒受系统设置影响。
 4. **图标**：`icons/android/` 的 launcher 图标由桌面 `icon.png` 直接生成（无 Tauri 默认的黑色外框），`gen/android/.../res/` 里是同一份拷贝
 5. **明文 HTTP**：服务端地址是用户在运行时填的 `http://<局域网 IP>:8091`，所以 `gen/android/app/build.gradle.kts` 里 `usesCleartextTraffic` 在 `defaultConfig` 就置为 `true`（Tauri 默认只给 debug 开，release 会被 Android 直接拦掉，表现为「测试连接连不上」）。`connect-src` 同理保持宽松，不能把具体地址写进白名单
 6. **强提醒抢前台**：联网强提醒使用高优先级通知，并在系统允许时请求亮屏。应用不越过系统锁屏，解锁后再处理对应事项。详见「强提醒抢前台」一节。
+
+退出登录、切换服务端或登录失效时清理旧会话的原生凭据、唤醒闹钟与通知。设置页「发送测试通知」只请求即时普通通知，不验证锁屏唤醒或定时到达。联网失败不再自动显示管理员初始化。
 
 ## 当前状态：代码就绪，发版走 GitHub Actions
 
@@ -20,7 +22,7 @@ Android 端的差异：
 - `machine_id()` 有 Android 分支；`platform()` 会返回 `android`，前端据此隐藏桌面专属按钮
 - `shared/types.ts` 的 `Platform` 含 `android`
 
-**发版不用本机 SDK**：推 `v*` tag 后，GitHub Actions 的 `android` job 在 ubuntu-latest 上补齐 NDK/build-tools，打出 APK 并挂到同一个 Release，再由 `gitee-release` job 同步到 Gitee。Runner 自带 Android SDK，本地这套步骤只用于离线调试。
+**发版不用本机 SDK**：推 `v*` tag 后，GitHub Actions 的 `android` job 在 ubuntu-latest 上补齐 NDK/build-tools，打出 APK 并挂到同一个 Release，再由 Woodpecker 的 `gitee-sync` 流水线同步到 Gitee。Runner 自带 Android SDK，本地这套步骤只用于离线调试。
 
 ## 发版：APK 签名与 Secrets
 

@@ -18,7 +18,7 @@
 
 ## 选择使用方式
 
-- **本地使用**。安装后即可离线使用，无需注册或部署服务。数据保存在本机，支持在设置里导出明文 JSON 备份。导入时会校验格式版本（当前 v1），确认后覆盖本地数据，请先备份。
+- **本地使用**。安装后即可离线使用，无需注册或部署服务。数据保存在本机，支持在设置里导出明文 JSON 备份（导入和导出均不超过 16 MiB）。导入时会校验格式版本（当前 v1），确认后覆盖本地数据，请先备份。
 - **连接服务端**。适合需要多设备同步、多个用户独立使用，或希望通过 API 和 MCP 让 Agent 管理待办的人。已有服务端配置的用户升级后会保留原模式。
 
 两种模式共用同一个安装包。在桌面左下角的用户设置或手机「设置」中可以切换，两份数据独立保留。桌面最小化到托盘仍会提醒，彻底退出后再次启动补发。Android 请允许通知和闹钟权限，手机重启后打开一次应用。详见 [本地模式](docs/local-mode.md)。
@@ -37,17 +37,18 @@
 
 需要提前准备的事可以设「提前出现在今日」（截止当天 / 提前 1 天 / 3 天 / 1 周 / 现在就开始）。到点前它只会安静地出现在今日底部「在推进（N）· 今天不提醒」索引条带里，最多 3 条，不进侧栏角标、不用红绿；**不产生额外提醒**，到期仍按原强弱规则。设计见 `docs/start-advancing.md`。
 
-列表条目会随截止时间变暖：越近颜色越浓，行首还有一道色条；强提醒显示独立闪电徽标，弱提醒保持安静不贴噪音标签。强提醒到点弹一个显著且关不掉的接管窗，高亮显示当前待推进步骤，多条合并逐条处理；弱提醒发系统通知。快速记（默认 `Ctrl+Shift+Space`，可在设置页改）和接管窗是独立小窗；快速记每次唤起都重新居中到主窗口。
+截止时间旁的圆点随临近程度变色；强提醒显示独立闪电徽标，弱提醒保持安静不贴噪音标签。强提醒到点弹一个显著且关不掉的接管窗，高亮显示当前待推进步骤，多条合并逐条处理；弱提醒发系统通知。快速记（默认 `Ctrl+Shift+Space`，可在设置页改）和接管窗是独立小窗；快速记每次唤起都重新居中到主窗口。
 
 - **桌面快速记**：收到主窗口的保存成功回执后才清空。失败时保留原文、强弱和截止；20 秒内未收到回执时请先核对列表，避免重复创建。草稿只在当前窗口内存中保留，退出账号、切服或切换使用模式时清空。
-- **桌面强提醒**：焦点在按钮上时，Enter 只触发该按钮；没有按钮焦点时可用 Enter 完成整项。编辑中若提醒切换或版本已变，核对最新内容后再操作。
+- **桌面强提醒**：焦点在按钮上时，Enter 只触发该按钮；没有按钮焦点时，Enter 只可完成非重复事项。编辑中若提醒切换或版本已变，核对最新内容后再操作。
+- **重复提醒**：静音或休眠只推迟本次提醒。例如每天 09:00 的事项今天 11:20 才补发，下次仍是 09:00。选择「完成并停止重复」会结束整个系列，不是仅确认这一次。
 - **Android 联网强提醒**：点击通知后重新检查对应待办。应用不会把主界面盖在锁屏上；是否亮屏、显示通知详情取决于系统权限和通知设置。见 [Android 说明](docs/android.md#强提醒抢前台)。
 
 ## 当前状态
 
 | 模块 | 状态 |
 |---|---|
-| 服务端（Node + Fastify + PostgreSQL） | 完成，冒烟 123 项 + 重复日期 24 项全通过 |
+| 服务端（Node + Fastify + PostgreSQL） | 支持独立部署，见下方测试步骤 |
 | 推进引擎（到点提醒 / 强弱 / 静音 / 跟进 / 自动归档） | 完成 |
 | 多用户 / 数据隔离 / 用户管理 | 完成，用户名密码登录，管理员管用户 |
 | Agent 令牌（每用户自助签发） | 完成，独立鉴权，只读 / 读写 scope，machine-id 可选 |
@@ -55,7 +56,7 @@
 | MCP（stdio + HTTP 双入口，只认 Agent 令牌） | 完成 |
 | 看板（个人 + 管理员系统看板） | 完成 |
 | Windows 客户端（Tauri 2） | 完成，NSIS 安装包 + 裸 exe |
-| Android 客户端 | 代码就绪；原生保活服务按「唤醒计划」工作：待机时不保持连接，只在到点前 45 秒和每 10 分钟醒一次同步，免打扰整段睡，`PARTIAL_WAKE_LOCK` 只在醒来窗口持有；到点窗口内连住，准时性与常驻连接相同。模型见 `docs/wake-plan.md`。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
+| Android 客户端 | 代码就绪；原生保活服务按「唤醒计划」工作：待机时不保持连接，只在到点前 45 秒和每 10 分钟醒一次同步，免打扰整段睡，`PARTIAL_WAKE_LOCK` 只在醒来窗口持有；到达时间受网络、系统权限及省电策略影响。模型见 `docs/wake-plan.md`。正式签名 APK 由 GitHub Actions 打，见 `docs/android.md` |
 
 ## 核心模型
 
@@ -173,41 +174,37 @@ npm run tauri:dev
 
 `tauri.conf.json` 的 `app.security.csp` 编译期写死。早期把服务端地址逐个列进 `connect-src`，但地址由用户运行时填，静态白名单天然冲突——用户填一个没列过的地址就被拦，表现为「连不上」且看不出原因。现在只放开 `connect-src`（`http: https: ws: wss:`），其余保持严格。本应用只加载本地打包代码，不加载远程脚本，实际风险有限。
 
-## 发版：推一个 tag，两边一起走
+## 发版：推送版本标签
 
-服务端和客户端分在两个 CI，但共享同一个 `v*` tag，推一次都走完：
-
-| 内容 | 在哪跑 | 干什么 |
-|---|---|---|
-| 服务端 | Woodpecker（`.woodpecker.yaml`） | 构建 api 镜像推 registry，`docker compose` 拉起并等健康检查 |
-| 客户端 | GitHub Actions（`.github/workflows/build.yml`） | 打 Windows NSIS 安装包 + Android 签名 APK，建 Release 挂上去 |
-| Gitee 源码镜像 | GitHub Actions（`sync-gitee.yml`） | 只推 main 分支源码到 Gitee，不碰 tag 和 Release |
-| Gitee Release | GitHub Actions（`build.yml` 的 `gitee-release`） | 推 tag 到 Gitee，建同名 Release，同步安装包 / APK / 清单 |
-
-`gitee-release` 的 APK 上传走跨境链路，实测只有 10~16 KB/s，26 MB 要 30~45 分钟，
-所以那条上传的超时给到 2 小时、job 给 5 小时，别按"卡住 15 分钟就该重来"去调小。
-详见 `docs/update.md` 的「上传慢不是故障」。
+以 `v2.7.0` 为例，先核对待发布提交与标签是否空闲。在 GitHub Actions 手动运行 `build-client`，留空 tag 只出构建产物；通过后再推送版本标签：
 
 ```bash
-git tag v2.0.2
-git push origin v2.0.2
+git tag v2.7.0
+git push origin v2.7.0
 ```
 
-版本号来源只有 tag 一处，构建时用 tag 里的版本覆盖 `tauri.conf.json` / `Cargo.toml` / `package.json`。GitHub Actions 触发范围：推 `v*` tag 打包发 Release；手动触发填 tag 用于补包；PR 只跑类型检查 / 构建 / 对比度 / URL / 需求对齐自检；push main 不触发。手动填的 tag 必须已推到远端。
+| 内容 | 入口 | 验收 |
+|---|---|---|
+| 客户端 | GitHub Actions（`.github/workflows/build.yml`） | GitHub Release 的 Windows 安装包、签名、Android 通用 APK 和 `latest.json` |
+| Gitee 源码 | GitHub Actions（`sync-gitee.yml`） | 主分支同步，不负责 Release |
+| Gitee 附件 | Woodpecker（`.woodpecker/gitee-sync.yaml`） | 标签触发，等待 GitHub 附件后同步，单独核对清单与安装包 |
+| 服务端 | Woodpecker 部署配置（`.woodpecker.yaml`） | 核对部署流水线、镜像版本与健康检查；客户端或镜像同步成功不代表服务端已部署 |
+
+客户端构建使用 tag 覆盖 `tauri.conf.json`、`Cargo.toml` 和 `package.json` 版本。手动填 tag 只用于已推送标签的补包或重跑，不代替推送标签。
 
 ## 测试
 
 ```bash
 cd server
 npm run typecheck && npm run build
-npm run smoke            # 冒烟 119 项，建临时库跑完删掉
+npm run smoke            # 仅限隔离测试库；会重建 desk_alarm_smoke
 npm run repeat           # 重复日期 24 项，月末 / 季度末钳位
-node scripts/verify.mjs  # 端到端验证（需栈起着）
-node scripts/e2e-check.mjs   # 联调自检，打已部署的服务端，跑完清数据
+node scripts/verify.mjs  # 仅限隔离测试栈，会清理测试账户的全部事项
+node scripts/e2e-check.mjs   # 联调自检，仅限隔离测试栈
 npm run isolation        # 跨用户隔离 / 设备随用户走 / 看板接口（需栈起着）
 
 cd ../app
-npm test                 # Vitest 18 项
+npm test                 # 客户端 Vitest 回归
 npx tsc --noEmit && npx vite build
 node scripts/contrast.mjs # 两套主题对比度
 
@@ -256,4 +253,8 @@ MIT，见 [LICENSE](LICENSE)。
 
 ## 延期与步骤（桌面和移动端）
 
-本地和联网模式共用统计规则。服务端启动时自动增加 pursuits.plan_history 和 progressed_at。完成最后一步时可选择保留事项。手动改期、拆小和步骤文字修改不更新实际推进时间。按首次截止时间判断本周已完成事项是否准时，未知和无截止事项不计入比例。延期按钮和直接改期都按实际向后移动的次数、时长累计，提前不抵扣，重复提醒自动换期重新计算。旧记录只统计升级后的变更。拆小保留截止时间，规划和延期不算完成步骤。两次延期后看板列出仍在进行的事项，优先引导完成下一步或记录阻碍。
+- 拆小步骤不改变截止时间。完成最后一步时可以保留待办；改期、拆小和修改步骤文字都不算完成步骤。
+- 延期和直接改期都只累计向后移动的次数和时长。提前不抵扣，重复事项换期后重新计算。两次及以上延期的进行中事项可在看板查看，已有步骤可直接推进。
+- 完成后归档仍按原完成时间计数，直接归档和已撤回的完成不计。个人看板按设备所在时区统计，周一开始新的一周。联网请求未提供有效时区时服务端沿用 UTC。
+- 原计划准时率只看本周完成、首次截止明确的非重复事项；没有可判断的样本就显示「—」。重复提醒没有逐期完成记录，不用下期截止时间判断本期是否准时。
+- 服务端启动时自动增加 `pursuits.plan_history` 和 `progressed_at`。旧记录只统计升级后的变更，不反推缺失的原计划。

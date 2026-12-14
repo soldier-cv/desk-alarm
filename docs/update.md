@@ -13,7 +13,7 @@
 ```
 
 它只是「按顺序试 URL，第一个成功就用」。而 Gitee 镜像是**可能静默落后**的：
-`build.yml` 里同步那一步标了 `continue-on-error`，附件上传失败不阻断发版，
+GitHub 构建与 Woodpecker 的 Gitee 附件同步是独立流水线，
 所以「镜像停在旧版」是一种会长期存在的状态，而不是不该发生的意外。
 
 只配 endpoints 的后果：Gitee 返回一个旧 tag ⇒ 插件判定「已是最新」，
@@ -38,13 +38,13 @@ Gitee 的 `/releases/latest/download/latest.json` 在本仓库实测返回 404�
 
 - GitHub Release 上的清单，下载地址指向 GitHub 自己的附件 —— 它是降级通道，
   只把清单放 GitHub、URL 却写 Gitee，等于一降级就 404；
-- Gitee Release 上的清单，由 `build.yml` 的 `gitee-release` job 把地址改写成 Gitee，
+- Gitee Release 上的清单，由 Woodpecker 的 `gitee-sync` 流水线 把地址改写成 Gitee，
   国内用户走主通道。
 
 ## 镜像清附件之后：地址探活与换边
 
 Gitee 免费仓库所有 Release 附件合计只有 1GB，发版时会删掉更早版本的附件
-（只保留当前版 + 上一版，见 `build.yml`）。于是会出现这种情况：
+（历史策略只保留当前版 + 上一版）。于是会出现这种情况：
 
 > 昨天检查到 v2.0，今天发了 v2.4，Gitee 上 v2.0 的附件已经没了。
 
@@ -102,7 +102,7 @@ cd app && npx tauri signer generate --ci -w ~/.tauri/deskalarm.key
 「版本 + 各平台的 url 与 signature」拼成静态 JSON 上传到 Release，
 客户端才读得到。格式见 Tauri 官方文档的 Static JSON File 一节。
 
-`latest-json` job 生成的清单里 URL 指向 **GitHub**；`gitee-release` job
+`latest-json` job 生成的清单里 URL 指向 **GitHub**；Woodpecker 的 `gitee-sync` 流水线
 从 GitHub 下载附件后，把清单里的地址改写成 **Gitee**，等安装包都传完再传清单。
 两份清单的版本号与签名完全相同，只有附件地址不同。
 
@@ -112,13 +112,15 @@ cd app && npx tauri signer generate --ci -w ~/.tauri/deskalarm.key
 ## Gitee 配额
 
 Gitee 免费仓库所有 Release **附件合计 1GB**，超了当天就没法再传。
-`gitee-release` 每次发版都会先删掉"比当前版本更早"的 Release 附件，
+旧版 `gitee-release` 每次发版都会先删掉"比当前版本更早"的 Release 附件，
 只保留当前版和上一版；源码 zip/tar.gz 不往 Gitee 传。
 上传按体积从小到大，单个文件失败不打断其余文件，最后统一报错。
 
 ## 上传慢不是故障，别用总超时去"治"它
 
-Gitee 的附件上传走的是 Azure runner → Gitee 的跨境链路，实测只有 **10~16 KB/s**。
+当前版本由 `.woodpecker/gitee-sync.yaml` 触发镜像同步，默认最多等待 GitHub 附件一小时。以下记录迁移前的上传问题。
+
+旧版 Gitee 的附件上传走的是 Azure runner → Gitee 的跨境链路，实测只有 **10~16 KB/s**。
 26 MB 的 APK 正常就要 **30~45 分钟**：
 
 | 版本 | APK 上传耗时 | 结果 |

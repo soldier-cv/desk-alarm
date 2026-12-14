@@ -62,7 +62,7 @@ L4/L5 受 `dailyStrongBudget` 限额：当天强打扰用尽则降到 L2/L3。
 
 `nextOccurrence(fromMs, rule)`：`daily`+1d；`weekly` 找基准日之后第一个命中的 `byWeekday`（没填则 +7d）；
 `monthly`+1 月、`quarterly`+3 月，按 `byMonthday` 钳到月末；`yearly` 按 `byMonth`/`byMonthday` 取今年或明年的那次。
-基数取 `max(dueAt, now)` 避免逾期后连排多次。每个频率只带自己的字段，路由层拒绝跨频率字段；
+当前版本按原定截止时间推进到首个未来节点，避免逾期后重复补发或改变后续时刻（见 [提醒模型](reminder-model.md)）。每个频率只带自己的字段，路由层拒绝跨频率字段；
 重复与否只看 `recurrence`，不再看 `nature`。
 
 ### 下一步建议（suggestNextStep）
