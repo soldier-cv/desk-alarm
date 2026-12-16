@@ -51,8 +51,8 @@ export function delayBoard(items: Pursuit[]) {
     ${w.repeated.map(p => `<div class="item" data-review="${esc(p.id)}">
       <div class="it-main"><div class="it-title">${esc(p.text)}</div>
       <div class="it-meta">${delayTag(p)} ${progressHtml(p)}
-      ${p.steps.length && !delays(p).stalled ? '<span class="hint">延期后有进展</span>' : ''}</div>
-      ${stepButton(p)}</div><button class="btn sm ghost">查看详情</button></div>`).join('') || '<p class="hint">暂无反复延期事项</p>'}`;
+      ${p.steps.length && !delays(p).stalled ? '<span class="hint">延期后有进展</span>' : ''}
+      ${stepButton(p)}</div></div><div class="it-act"><button class="btn sm ghost">查看详情</button></div></div>`).join('') || '<p class="hint">暂无反复延期事项</p>'}`;
 }
 
 export function progressHtml(p: Pursuit): string {

@@ -2,11 +2,11 @@
 //! 为什么不用插件内置的 endpoints 轮询、以及为什么选官方插件，见 docs/update.md。
 
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::header::{HeaderValue, RANGE};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Gitee 的 /releases/latest/download/* 会 404，只能从 API 拿最新 Release 的资产地址
@@ -45,6 +45,9 @@ const DOWNLOAD_BUDGET: Duration = Duration::from_secs(600);
 /// 启动清理时，比这个时间新的残留先不动：刚拉起的安装器可能还在用。
 const LEFTOVER_MIN_AGE: Duration = Duration::from_secs(600);
 
+const EV_UPDATE_PROGRESS: &str = "update:download-progress";
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
@@ -56,6 +59,8 @@ pub struct UpdateInfo {
     pub latest_version: String,
     /// 最终决定使用的清单地址，供日志与排障
     pub source: String,
+    /// 实际安装包下载来源（Gitee / GitHub），探活换边后反映真实下载端
+    pub download_source: String,
     /// 实际拿到清单的 URL，安装时直接用它，不再猜一条
     pub source_url: String,
     /// 安卓 APK 的下载地址，从清单的 android 条目取（source_url 是 manifest 地址）
@@ -66,6 +71,25 @@ pub struct UpdateInfo {
     pub message: String,
     /// 手动下载页
     pub release_page: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadProgress {
+    pub stage: String,
+    pub source: String,
+    pub version: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<u8>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadResult {
+    pub version: String,
+    pub source: String,
 }
 
 /// latest.json 的结构。字段与官方静态 JSON 一致，未出现的部分忽略。
@@ -159,11 +183,34 @@ fn is_trusted_download_url(url: &str) -> bool {
 /// 是不是 Gitee（含其附件域名）。只有镜像才需要探活：
 /// GitHub 是源站，它缺附件就是发版事故，多问一次也救不了。
 fn is_gitee_url(url: &str) -> bool {
-    url::Url::parse(url)
+    download_source_label(url) == "Gitee"
+}
+
+fn download_source_label(url: &str) -> &'static str {
+    let host = url::Url::parse(url)
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
-        .map(|h| h == "gitee.com" || h.ends_with(".gitee.com"))
-        .unwrap_or(false)
+        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()));
+    match host.as_deref() {
+        Some(h) if h == "gitee.com" || h.ends_with(".gitee.com") => "Gitee",
+        Some(h)
+            if h == "github.com"
+                || h.ends_with(".github.com")
+                || h == "githubusercontent.com"
+                || h.ends_with(".githubusercontent.com") =>
+        {
+            "GitHub"
+        }
+        _ => "",
+    }
+}
+
+fn calc_percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|&t| t > 0)?;
+    Some((downloaded.min(total).saturating_mul(100) / total).min(100) as u8)
+}
+
+fn emit_progress(app: &AppHandle, progress: UpdateDownloadProgress) {
+    let _ = app.emit(EV_UPDATE_PROGRESS, progress);
 }
 
 /// 同一份附件在镜像对端的地址（Gitee ⇄ GitHub）。
@@ -472,6 +519,7 @@ fn base_info(current: &str) -> UpdateInfo {
         current_version: current.to_string(),
         latest_version: String::new(),
         source: String::new(),
+        download_source: String::new(),
         source_url: String::new(),
         apk_url: String::new(),
         mirror_stale: false,
@@ -487,9 +535,21 @@ fn info_from(candidate: Option<Candidate>, current: &str) -> UpdateInfo {
         return info;
     };
 
+    let actual_url = if cfg!(target_os = "android") && !c.apk_url.is_empty() {
+        c.apk_url.as_str()
+    } else {
+        c.artifact_url.as_str()
+    };
+    let dl_source = download_source_label(actual_url);
+
     info.available = true;
     info.latest_version = c.version.clone();
     info.source = c.source.clone();
+    info.download_source = if dl_source.is_empty() {
+        c.source.clone()
+    } else {
+        dl_source.to_string()
+    };
     info.source_url = c.manifest_url;
     info.apk_url = c.apk_url;
     info.mirror_stale = c.mirror_stale;
@@ -498,7 +558,8 @@ fn info_from(candidate: Option<Candidate>, current: &str) -> UpdateInfo {
     info.message = if c.mirror_stale {
         format!("Gitee 镜像仍是旧版，已改用 GitHub 的 v{v}")
     } else if c.fell_back {
-        format!("发现新版本 v{v}（镜像附件缺失，已改用备用地址）")
+        let target = if dl_source.is_empty() { "备用地址" } else { dl_source };
+        format!("发现新版本 v{v}（镜像附件缺失，已改用 {target}）")
     } else {
         format!("发现新版本 v{v}")
     };
@@ -663,24 +724,108 @@ fn set_download_url(update: &mut Update, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn store_pending(version: String, update: Update, bytes: Vec<u8>) -> Result<String, String> {
+fn store_pending(
+    app: &AppHandle,
+    version: String,
+    source: String,
+    update: Update,
+    bytes: Vec<u8>,
+) -> Result<DownloadResult, String> {
+    let size = bytes.len() as u64;
     *PENDING_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(PendingUpdate {
         version: version.clone(),
         update,
         bytes,
     });
-    Ok(version)
+    emit_progress(
+        app,
+        UpdateDownloadProgress {
+            stage: "finished".into(),
+            source: source.clone(),
+            version: version.clone(),
+            downloaded: size,
+            total: Some(size),
+            percent: Some(100),
+            message: None,
+        },
+    );
+    Ok(DownloadResult { version, source })
 }
 
-/// 带总预算的下载。插件默认不设超时，挂住的连接会让界面永远停在"下载中…"。
-async fn try_download(update: &Update) -> Result<Vec<u8>, String> {
+/// 带总预算与实时进度上报的下载。插件默认不设超时，挂住的连接会让界面永远停在"下载中…"。
+async fn try_download(
+    app: &AppHandle,
+    version: &str,
+    update: &Update,
+) -> Result<(Vec<u8>, String), String> {
+    let source = download_source_label(update.download_url.as_str()).to_string();
+    emit_progress(
+        app,
+        UpdateDownloadProgress {
+            stage: "downloading".into(),
+            source: source.clone(),
+            version: version.to_string(),
+            downloaded: 0,
+            total: None,
+            percent: None,
+            message: None,
+        },
+    );
+
+    let mut downloaded: u64 = 0;
+    let mut last_total: Option<u64> = None;
+    let mut last_emit = Instant::now();
+    let app_chunk = app.clone();
+    let app_finish = app.clone();
+    let source_chunk = source.clone();
+    let source_finish = source.clone();
+    let ver_chunk = version.to_string();
+    let ver_finish = version.to_string();
+
     match tokio::time::timeout(
         DOWNLOAD_BUDGET,
-        update.download(|_chunk, _total| {}, || {}),
+        update.download(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let total = content_len.or(last_total);
+                let total_appeared = last_total.is_none() && total.is_some();
+                last_total = total;
+                let done = total.map(|t| t > 0 && downloaded >= t).unwrap_or(false);
+                if total_appeared || done || last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL {
+                    last_emit = Instant::now();
+                    emit_progress(
+                        &app_chunk,
+                        UpdateDownloadProgress {
+                            stage: "downloading".into(),
+                            source: source_chunk.clone(),
+                            version: ver_chunk.clone(),
+                            downloaded,
+                            total,
+                            percent: calc_percent(downloaded, total),
+                            message: None,
+                        },
+                    );
+                }
+            },
+            move || {
+                emit_progress(
+                    &app_finish,
+                    UpdateDownloadProgress {
+                        stage: "verifying".into(),
+                        source: source_finish.clone(),
+                        version: ver_finish.clone(),
+                        downloaded: 0,
+                        total: None,
+                        percent: None,
+                        message: Some("下载完成，正在校验签名…".into()),
+                    },
+                );
+            },
+        ),
     )
     .await
     {
-        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Ok(bytes)) => Ok((bytes, source)),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err(format!(
             "下载超时（{} 分钟未完成）",
@@ -689,24 +834,38 @@ async fn try_download(update: &Update) -> Result<Vec<u8>, String> {
     }
 }
 
-/// 前端调用：下载并验签，不安装。返回实际下载到的版本号。
+/// 前端调用：下载并验签，不安装。返回实际下载到的版本号与下载来源。
 ///
 /// 失败时不会立刻报错：先换镜像对端，再重新问一次最新发行版。
 /// 昨天检查到 v2.0、今天镜像已经把 v2.0 的附件清掉的情况，
 /// 走的就是这两步 —— 不这么做用户会卡在"点了下载没反应"。
 #[tauri::command]
-pub async fn download_update(app: AppHandle) -> Result<String, String> {
+pub async fn download_update(app: AppHandle) -> Result<DownloadResult, String> {
     *PENDING_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+
+    emit_progress(
+        &app,
+        UpdateDownloadProgress {
+            stage: "resolving".into(),
+            source: String::new(),
+            version: String::new(),
+            downloaded: 0,
+            total: None,
+            percent: None,
+            message: Some("正在确认下载地址…".into()),
+        },
+    );
 
     let Some(candidate) = resolve_candidate().await? else {
         return Err("当前已是最新版本".into());
     };
     let mut update = update_from_candidate(&app, &candidate).await?;
     let version = candidate.version.clone();
+    let first_source = download_source_label(update.download_url.as_str()).to_string();
 
     // 1. 清单地址（检查阶段已经探活、必要时换过边）
-    let first_err = match try_download(&update).await {
-        Ok(bytes) => return store_pending(version, update, bytes),
+    let first_err = match try_download(&app, &version, &update).await {
+        Ok((bytes, source)) => return store_pending(&app, version, source, update, bytes),
         Err(e) => e,
     };
     log::warn!("下载 v{version} 失败（{first_err}），尝试备用通道");
@@ -714,15 +873,42 @@ pub async fn download_update(app: AppHandle) -> Result<String, String> {
     // 2. 同一版本换到镜像对端：两个 Release 的附件是同一份字节，签名仍然对得上。
     //    先探活，别把时间浪费在明确已经 404 的那个地址上。
     if let Some(alt) = mirrored_download_url(update.download_url.as_str()) {
+        let alt_source = download_source_label(&alt).to_string();
         if artifact_reachable(&alt).await && set_download_url(&mut update, &alt).is_ok() {
-            match try_download(&update).await {
-                Ok(bytes) => return store_pending(version, update, bytes),
+            let from = if first_source.is_empty() { "主通道" } else { first_source.as_str() };
+            let to = if alt_source.is_empty() { "备用通道" } else { alt_source.as_str() };
+            emit_progress(
+                &app,
+                UpdateDownloadProgress {
+                    stage: "switching".into(),
+                    source: alt_source.clone(),
+                    version: version.clone(),
+                    downloaded: 0,
+                    total: None,
+                    percent: None,
+                    message: Some(format!("{from} 下载失败，正在切换到 {to}…")),
+                },
+            );
+            match try_download(&app, &version, &update).await {
+                Ok((bytes, source)) => return store_pending(&app, version, source, update, bytes),
                 Err(e) => log::warn!("备用地址 {alt} 也失败：{e}"),
             }
         }
     }
 
     // 3. 重新问一次最新的：可能刚发了新版，或清单本身已经指向被清掉的附件
+    emit_progress(
+        &app,
+        UpdateDownloadProgress {
+            stage: "resolving".into(),
+            source: String::new(),
+            version: version.clone(),
+            downloaded: 0,
+            total: None,
+            percent: None,
+            message: Some("备用通道不可用，正在重新检查最新版本…".into()),
+        },
+    );
     let fresh = match resolve_candidate().await {
         Ok(c) => c,
         Err(e) => return Err(format!("下载更新失败：{first_err}（重新检查也失败：{e}）")),
@@ -742,8 +928,8 @@ pub async fn download_update(app: AppHandle) -> Result<String, String> {
 
     let fresh_version = fresh.version.clone();
     let fresh_update = update_from_candidate(&app, &fresh).await?;
-    match try_download(&fresh_update).await {
-        Ok(bytes) => store_pending(fresh_version, fresh_update, bytes),
+    match try_download(&app, &fresh_version, &fresh_update).await {
+        Ok((bytes, source)) => store_pending(&app, fresh_version, source, fresh_update, bytes),
         Err(e) => Err(format!(
             "下载更新失败：{first_err}（重新检查后仍失败：{e}）"
         )),
@@ -908,6 +1094,42 @@ mod tests {
         assert!(is_gitee_url("https://foruda.gitee.com/a/b"));
         assert!(!is_gitee_url("https://github.com/a/b"));
         assert!(!is_gitee_url("https://evilgitee.com/a/b"));
+    }
+
+    #[test]
+    fn download_source_label_identifies_gitee_and_github() {
+        assert_eq!(download_source_label("https://gitee.com/huaxudong/desk-alarm/releases/download/v2.7.0/a.exe"), "Gitee");
+        assert_eq!(download_source_label("https://foruda.gitee.com/assets/a.exe"), "Gitee");
+        assert_eq!(download_source_label("https://github.com/soldier-cv/desk-alarm/releases/download/v2.7.0/a.exe"), "GitHub");
+        assert_eq!(download_source_label("https://release-assets.githubusercontent.com/a.exe"), "GitHub");
+        assert_eq!(download_source_label("https://objects.githubusercontent.com/a.exe"), "GitHub");
+        assert_eq!(download_source_label("https://evilgitee.com/a.exe"), "");
+        assert_eq!(download_source_label("not a url"), "");
+    }
+
+    #[test]
+    fn calc_percent_handles_bounds() {
+        assert_eq!(calc_percent(0, None), None);
+        assert_eq!(calc_percent(100, Some(0)), None);
+        assert_eq!(calc_percent(0, Some(1000)), Some(0));
+        assert_eq!(calc_percent(500, Some(1000)), Some(50));
+        assert_eq!(calc_percent(1500, Some(1000)), Some(100));
+    }
+
+    #[test]
+    fn info_from_reports_actual_download_source_after_fallback() {
+        let c = Candidate {
+            version: "2.8.0".into(),
+            manifest_url: "https://gitee.com/huaxudong/desk-alarm/releases/download/v2.8.0/latest.json".into(),
+            artifact_url: "https://github.com/soldier-cv/desk-alarm/releases/download/v2.8.0/a.exe".into(),
+            apk_url: String::new(),
+            source: "Gitee".into(),
+            mirror_stale: false,
+            fell_back: true,
+        };
+        let info = info_from(Some(c), "2.7.0");
+        assert_eq!(info.download_source, "GitHub");
+        assert!(info.message.contains("GitHub"));
     }
 
     /// 插件在 temp 里留的是 `<productName>-<版本>-updater-xxxx`，而 productName

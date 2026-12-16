@@ -58,8 +58,14 @@ Gitee 免费仓库所有 Release 附件合计只有 1GB，发版时会删掉更�
 3. **重新解析**：还失败就重新问一次最新发行版并重试 —— 期间发了新版就直接下新版，
    清单回退到更旧版本则拒绝，避免降级。
 
-`download_update` 返回的是**实际下到的版本号**，不是点按钮时面板上那个；
+`download_update` 返回的是**实际下到的版本号与下载源**（`{ version, source }`），不是点按钮时面板上那个；
 前端拿到后会重新核对一次版本，避免"下载 v2.0、面板写 v2.4"。
+
+## 下载进度与来源展示
+
+- `check_update` 返回的 `downloadSource` 由实际安装包地址（`artifact_url` / 安卓 `apk_url`）判定为 `Gitee` 或 `GitHub`；探活换边后反映真实下载端，关于面板据此显示当前下载源徽标。
+- 桌面端 `download_update` 通过 Tauri 事件 `update:download-progress` 上报阶段（`resolving` / `downloading` / `switching` / `verifying` / `finished`）、实际来源、已下载字节数、总大小与百分比（约 120ms 节流）；发生镜像换边时会推送切换提示并切到新来源重新计时。
+- 弹窗关闭后进度状态保留在前端模块内，重新打开「关于」仍可看到实时进度与来源；安卓端在弹窗内展示实际下载源，并提示在系统通知栏查看 `DownloadManager` 进度。
 
 安卓端不用 Tauri updater，下载地址由 Kotlin 的 DownloadManager 直接用，
 所以前端在点"下载并安装"时会**先重新 `check_update`** 再取地址 ——

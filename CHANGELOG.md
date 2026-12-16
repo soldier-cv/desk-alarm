@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Added
+- 应用内更新展示实际下载来源（`Gitee` / `GitHub`），桌面端下载安装包时实时展示进度条、百分比与已下载体积，自动切换备用通道时同步提示来源切换。
+
+### Fixed
+- 修复桌面端今日页底部「在推进」卡片因残留旧类名（`.title` / `.meta` / `.sbar`）及下一步按钮落在元信息区外导致的排版错位与进度条不可见问题，同步对齐反复延期列表的按钮布局。
+
 ## [v2.7.1] - 2026-12-16
 
 ### Fixed

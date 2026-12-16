@@ -827,16 +827,16 @@ function stripHtml(): string {
   return `<div class="strip-head">
     <span>在推进（${strip.all}）· 今天不提醒</span>
   </div>${strip.shown.map((p) => `
-    <div class="item strip" data-id="${esc(p.id)}">
+    <div class="item strip${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}">
       <div class="it-main">
         <div class="it-time"><span>${esc(advanceDueLabel(p, now))}</span></div>
-        <div class="title">${esc(p.text)}</div>${delayTag(p)} ${stepButton(p)}
-        <div class="meta">
+        <div class="it-title">${esc(p.text)}</div>
+        <div class="it-meta">
           ${p.project ? `<span class="pchip">${esc(p.project)}</span>` : ''}
-          ${p.steps.length ? `<span class="sbar"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></span><span class="frac">步骤 ${p.steps.filter((s) => s.state === 'done').length}/${p.steps.length}</span>` : ''}
+          ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
         </div>
       </div>
-      <div class="acts">
+      <div class="it-act">
         <button type="button" class="btn sm ghost" data-follow="later" data-id="${esc(p.id)}">延期</button>
         <button type="button" class="btn sm ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>
         <button type="button" class="btn sm tonal" data-follow="done" data-id="${esc(p.id)}">${completionLabel(p.recurrence)}</button>
