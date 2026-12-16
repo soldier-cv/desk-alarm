@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.7.1] - 2026-12-16
+
+### Fixed
+- Android 应用内更新：下载完成广播改为 `RECEIVER_EXPORTED` 注册，并在打开安装器前按下载 ID 核实下载成功且文件非空。完成、失败、超时或页面销毁时释放监听，失败原因区分权限、旧版广播注册错误和下载失败。FileProvider 补充 `external-files-path`，覆盖外部应用专属目录中的安装包。已安装的旧版本无法靠应用内更新装上本次修复，需要先手动安装本版 APK。
+
 ## [v2.7.0] - 2026-12-14
 
 ### Added
