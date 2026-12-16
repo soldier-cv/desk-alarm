@@ -2,9 +2,9 @@
 
 ## 应用内更新
 
-系统下载服务在应用进程外发送完成广播。客户端在下载入队前用 `ContextCompat.RECEIVER_EXPORTED` 注册监听，只在任务 ID 匹配、DownloadManager 确认成功且 APK 文件存在时打开安装器。下载失败、调起安装器失败或页面所属 Activity 销毁时释放监听。
+系统下载服务在应用进程外发送完成广播。客户端在下载入队前用 `ContextCompat.RECEIVER_EXPORTED` 注册监听，只在任务 ID 匹配、DownloadManager 确认成功且 APK 文件存在时打开安装器。下载失败、超时（10 分钟）、调起安装器失败或页面所属 Activity 销毁时释放监听并结束前端等待，避免一直占着「上一次下载尚未完成」。FileProvider 声明 `external-files-path`，覆盖 `getExternalFilesDir` 下的安装包。
 
-旧版若提示缺少 `RECEIVER_EXPORTED` 或 `RECEIVER_NOT_EXPORTED`，从「设置 → 关于 → GitHub Releases」下载同签名的新版 universal APK，直接覆盖安装，保留本地数据。回归时在 Android 14 及以上确认成功下载只弹一次安装器，失败后可重试，其他下载完成不会触发安装。
+旧版若提示缺少 `RECEIVER_EXPORTED` 或 `RECEIVER_NOT_EXPORTED`，应用内更新救不了已安装的旧客户端：从「设置 → 关于 → GitHub / Gitee 发行页」下载同签名的新版 universal APK，直接覆盖安装，保留本地数据。回归时在 Android 14 及以上确认成功下载只弹一次安装器，失败后可重试，其他下载完成不会触发安装。
 
 > 本地模式使用 `LocalAlarmReceiver` 接收 `AlarmManager` 唤醒，不启动在线保活服务。主界面保存变更和回到前台时更新原生计划，Android 锁屏时由原生层通知，回到前台补齐跟进与周期状态。以下 WebSocket 和在线设备机制限连接服务端时使用。详见 [本地模式](local-mode.md)。
 

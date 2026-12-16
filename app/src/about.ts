@@ -225,7 +225,17 @@ async function downloadApk(r: UpdateResult): Promise<void> {
       if (actionBtn) actionBtn.hidden = true;
     } catch (e) {
       const msg = msgOf(e);
-      const text = msg.includes('NEED_INSTALL_PERMISSION') ? '请先允许「安装未知应用」后重试' : '安装失败：' + msg;
+      let text: string;
+      if (msg.includes('NEED_INSTALL_PERMISSION')) {
+        text = '请先允许「安装未知应用」后重试';
+      } else if (/RECEIVER_EXPORTED|RECEIVER_NOT_EXPORTED/i.test(msg)) {
+        // 旧版客户端自身缺导出标志，应用内更新救不了自己，只能手动覆盖一次
+        text = '当前版本应用内更新不可用，请到上方发行页手动下载同签名 APK 覆盖安装';
+      } else if (/下载|超时|尚未完成|下载目录|http\/https/.test(msg)) {
+        text = '下载失败：' + msg;
+      } else {
+        text = '更新失败：' + msg;
+      }
       if (statusEl) statusEl.textContent = text;
       notify(text);
     }
