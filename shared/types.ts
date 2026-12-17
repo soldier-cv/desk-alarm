@@ -54,7 +54,7 @@ export type StepState = 'todo' | 'doing' | 'done';
  * 跟进动作。这是用户/agent 对一次跟催的回答，会实时改写后续策略。
  * later=延期、smaller=拆小、archive=归档、ignored=忽略；partial 只在历史记录里保留。
  */
-export type FollowupAction = 'done' | 'later' | 'smaller' | 'archive' | 'reopen';
+export type FollowupAction = 'done' | 'later' | 'smaller' | 'archive' | 'reopen' | 'checkin';
 
 /** 提醒强弱。2=弱提醒（通知），4=强提醒（接管弹窗），不再有 L1/L3/L5 */
 export type NudgeLevel = 2 | 4;
@@ -104,15 +104,54 @@ export function defaultDueMs(strength: ReminderStrength, now: number): number {
 
 export type EntryKind = 'text' | 'link' | 'path' | 'image' | 'audio';
 
-/**
- * 重复规则。每个频率只带自己用得上的字段，避免「每天 + 每月几号」这类歧义。
- * byWeekday 0=周日…6=周六；byMonthday 1..31 月末钳位；byMonth 1..12。
- */
+export type DayFilter = 'all' | 'workday' | 'offday';
+
+export interface TimeWindow {
+  startMin: number;
+  endMin: number;
+}
+
+export interface CheckinState {
+  day: string;
+  count: number;
+  lastAt: number | null;
+}
+
+export interface CalendarDayOverride {
+  kind: 'workday' | 'off';
+  note?: string;
+}
+
+export interface HolidayDataset {
+  region: string;
+  version: string;
+  updatedAt: number;
+  source: 'builtin' | 'remote';
+  years: number[];
+  days: Record<string, { kind: 'workday' | 'off'; name?: string }>;
+}
+
+export interface WorkCalendarConfig {
+  workWeekdays: number[];
+  alternateWeek?: { enabled: boolean; anchorWorkSaturday: string };
+  useHolidays: boolean;
+  region: 'CN' | 'none';
+  remoteUrl?: string;
+  overrides: Record<string, CalendarDayOverride>;
+  holidayCache?: HolidayDataset | null;
+}
+
+/** 重复规则：每个频率只带自己用得上的字段；interval 支持时段内签到循环 */
 export interface RecurrenceRule {
-  freq: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  freq: 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'interval';
   byWeekday?: number[];
   byMonthday?: number;
   byMonth?: number;
+  dayFilter?: DayFilter;
+  intervalMin?: number;
+  windows?: TimeWindow[];
+  startMode?: 'auto' | 'manual';
+  dailyGoal?: number;
 }
 
 /** 触发情境。命中时才推，未命中则攒到合适时机 */
@@ -151,6 +190,7 @@ export interface Pursuit {
   /** 提前出现在今日的方式；默认只在截止当天 */
   startLead: StartLead;
   recurrence: RecurrenceRule | null;
+  checkinState?: CheckinState | null;
   context: PursuitContext | null;
   commitment: Commitment | null;
 
@@ -249,6 +289,7 @@ export interface Settings {
   /** 每天聚焦推送的本地时刻（分钟） */
   focusAtMin: number;
   sound: 'system' | 'custom' | 'none';
+  calendar?: WorkCalendarConfig;
 }
 
 /* ============================================================ 统计（看板 → 推进反馈） */
@@ -408,13 +449,72 @@ export interface Overview {
 /* ========================================================== 领域规则（前后端共用） */
 
 /** 所有合法跟进动作。界面、服务端、Agent API、MCP 都从这里取，避免分叉 */
-export const FOLLOWUP_ACTIONS: readonly FollowupAction[] = ['done', 'later', 'smaller', 'archive', 'reopen'];
+export const FOLLOWUP_ACTIONS: readonly FollowupAction[] = ['done', 'later', 'smaller', 'archive', 'reopen', 'checkin'];
 
-/** 某状态下允许的动作。已完成只能撤回或归档；归档后没有任何跟进动作 */
-export function actionsFor(status: PursuitStatus): FollowupAction[] {
+export function isCheckinRule(rule?: RecurrenceRule | null): boolean {
+  return rule?.freq === 'interval';
+}
+
+export function isCheckinPursuit(p?: Pick<Pursuit, 'recurrence'> | null): boolean {
+  return isCheckinRule(p?.recurrence);
+}
+
+/** 某状态下允许的动作。已完成只能撤回或归档；签到型活跃项支持 checkin */
+export function actionsFor(status: PursuitStatus, recurrence?: RecurrenceRule | null): FollowupAction[] {
   if (status === 'archived') return [];
   if (status === 'done') return ['archive', 'reopen'];
+  if (isCheckinRule(recurrence)) return ['checkin', 'later', 'archive', 'done'];
   return ['done', 'later', 'smaller', 'archive'];
+}
+
+export function validRecurrenceRule(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const freqs = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'interval'];
+  if (typeof r.freq !== 'string' || !freqs.includes(r.freq)) return false;
+  if (r.dayFilter !== undefined && !['all', 'workday', 'offday'].includes(String(r.dayFilter))) return false;
+  if (r.byWeekday !== undefined && r.freq !== 'weekly') return false;
+  if (r.byMonthday !== undefined && !['monthly', 'quarterly', 'yearly'].includes(r.freq)) return false;
+  if (r.byMonth !== undefined && r.freq !== 'yearly') return false;
+  if (r.byWeekday !== undefined && (
+    !Array.isArray(r.byWeekday) || r.byWeekday.length > 7 ||
+    !r.byWeekday.every((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+  )) return false;
+  if (r.byMonthday !== undefined && (
+    typeof r.byMonthday !== 'number' || !Number.isInteger(r.byMonthday) || r.byMonthday < 1 || r.byMonthday > 31
+  )) return false;
+  if (r.byMonth !== undefined && (
+    typeof r.byMonth !== 'number' || !Number.isInteger(r.byMonth) || r.byMonth < 1 || r.byMonth > 12
+  )) return false;
+  if (r.freq !== 'interval') {
+    if (r.intervalMin !== undefined || r.windows !== undefined || r.startMode !== undefined || r.dailyGoal !== undefined) {
+      return false;
+    }
+    return true;
+  }
+  if (r.intervalMin !== undefined && (
+    typeof r.intervalMin !== 'number' || !Number.isInteger(r.intervalMin) || r.intervalMin < 5 || r.intervalMin > 720
+  )) return false;
+  if (r.startMode !== undefined && r.startMode !== 'auto' && r.startMode !== 'manual') return false;
+  if (r.dailyGoal !== undefined && (
+    typeof r.dailyGoal !== 'number' || !Number.isInteger(r.dailyGoal) || r.dailyGoal < 1 || r.dailyGoal > 50
+  )) return false;
+  if (r.windows !== undefined) {
+    if (!Array.isArray(r.windows) || r.windows.length === 0 || r.windows.length > 3) return false;
+    const wins: TimeWindow[] = [];
+    for (const w of r.windows) {
+      if (!w || typeof w !== 'object') return false;
+      const { startMin, endMin } = w as Record<string, unknown>;
+      if (typeof startMin !== 'number' || !Number.isInteger(startMin) || startMin < 0 || startMin > 1439) return false;
+      if (typeof endMin !== 'number' || !Number.isInteger(endMin) || endMin < 1 || endMin > 1440) return false;
+      if (endMin <= startMin) return false;
+      wins.push({ startMin, endMin });
+    }
+    wins.sort((a, b) => a.startMin - b.startMin);
+    for (let i = 1; i < wins.length; i++) if (wins[i].startMin < wins[i - 1].endMin) return false;
+  }
+  return true;
 }
 
 export const P0: Importance = 3;

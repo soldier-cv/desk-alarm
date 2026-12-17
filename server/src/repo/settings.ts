@@ -1,4 +1,5 @@
-import type { Settings } from '../../../shared/types.js';
+import type { Settings, WorkCalendarConfig } from '../../../shared/types.js';
+import { defaultWorkCalendar, normalizeWorkCalendar } from '../../../shared/calendar.js';
 import { rows, run } from '../db.js';
 
 const DEFAULTS: Settings = {
@@ -7,6 +8,7 @@ const DEFAULTS: Settings = {
   quietEndMin: 420,
   focusAtMin: 480,
   sound: 'system',
+  calendar: defaultWorkCalendar(),
 };
 
 // 每个用户一份缓存，避免每次 WS 握手都查库
@@ -39,12 +41,21 @@ export async function ensureSettings(userId: string): Promise<void> {
   );
 }
 
+function parseCalendar(raw: string | undefined): WorkCalendarConfig {
+  if (!raw) return defaultWorkCalendar();
+  try {
+    return normalizeWorkCalendar(JSON.parse(raw) as Partial<WorkCalendarConfig>);
+  } catch {
+    return defaultWorkCalendar();
+  }
+}
+
 export async function getSettings(userId: string): Promise<Settings> {
   const hit = cache.get(userId);
   if (hit) return hit;
   const rs = await rows<{ key: string; value: string }>(
     `SELECT key, value FROM settings WHERE user_id = $1 AND key = ANY($2::text[])`,
-    [userId, Object.keys(DEFAULTS)],
+    [userId, ['archiveAfterDays', 'quietStartMin', 'quietEndMin', 'focusAtMin', 'sound', 'calendar']],
   );
   const map = new Map(rs.map((x) => [x.key, x.value]));
   const sound = map.get('sound');
@@ -54,6 +65,7 @@ export async function getSettings(userId: string): Promise<Settings> {
     quietEndMin: num(map.get('quietEndMin'), DEFAULTS.quietEndMin),
     focusAtMin: num(map.get('focusAtMin'), DEFAULTS.focusAtMin),
     sound: sound === 'system' || sound === 'custom' || sound === 'none' ? sound : DEFAULTS.sound,
+    calendar: parseCalendar(map.get('calendar')),
   };
   cache.set(userId, out);
   return out;
@@ -72,6 +84,16 @@ export async function saveSettings(userId: string, patch: Partial<Settings>): Pr
   }
   if (patch.sound === 'system' || patch.sound === 'custom' || patch.sound === 'none') {
     pairs.push(['sound', patch.sound]);
+  }
+  if (patch.calendar && typeof patch.calendar === 'object') {
+    const cur = (await getSettings(userId)).calendar ?? defaultWorkCalendar();
+    const merged = normalizeWorkCalendar({
+      ...cur,
+      ...patch.calendar,
+      overrides: patch.calendar.overrides !== undefined ? patch.calendar.overrides : cur.overrides,
+      holidayCache: patch.calendar.holidayCache !== undefined ? patch.calendar.holidayCache : cur.holidayCache,
+    });
+    pairs.push(['calendar', JSON.stringify(merged)]);
   }
 
   for (const [key, value] of pairs) {

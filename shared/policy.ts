@@ -1,4 +1,9 @@
-import { defaultDueMs, type Pursuit, type RecurrenceRule, type Settings, type ReminderStrength, type ServerMessage } from './types.js';
+import {
+  defaultDueMs, isCheckinRule,
+  type CheckinState, type DayFilter, type Pursuit, type RecurrenceRule,
+  type ReminderStrength, type ServerMessage, type Settings, type TimeWindow, type WorkCalendarConfig,
+} from './types.js';
+import { addDaysKey, dayKeyOf, matchesDayFilter, parseDayKey } from './calendar.js';
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -91,24 +96,210 @@ function yearlyAt(base: Date, year: number, month: number, day: number): Date {
   return d;
 }
 
-/** 下一次发生时间。每个频率只认自己的字段，规则不会互相叠加 */
-export function nextOccurrence(fromMs: number, rule: RecurrenceRule): number | null {
+export const DEFAULT_INTERVAL_MIN = 45;
+export const DEFAULT_INTERVAL_WINDOWS: readonly TimeWindow[] = [
+  { startMin: 9 * 60, endMin: 12 * 60 },
+  { startMin: 13 * 60 + 30, endMin: 18 * 60 },
+];
+
+export function intervalMinutesOf(rule: RecurrenceRule): number {
+  const n = rule.intervalMin;
+  return typeof n === 'number' && Number.isFinite(n) ? Math.min(720, Math.max(5, Math.round(n))) : DEFAULT_INTERVAL_MIN;
+}
+
+export function intervalWindowsOf(rule: RecurrenceRule): TimeWindow[] {
+  const raw = rule.windows?.length ? rule.windows : DEFAULT_INTERVAL_WINDOWS;
+  return [...raw]
+    .map((w) => ({ startMin: w.startMin, endMin: w.endMin }))
+    .sort((a, b) => a.startMin - b.startMin);
+}
+
+export function checkinCountToday(p: Pick<Pursuit, 'checkinState'>, nowMs: number): number {
+  const st = p.checkinState;
+  if (!st || st.day !== dayKeyOf(nowMs)) return 0;
+  return Math.max(0, st.count);
+}
+
+function dayAtMin(dayKey: string, min: number): number {
+  const dt = parseDayKey(dayKey)!;
+  dt.setHours(0, min, 0, 0);
+  return dt.getTime();
+}
+
+function minOfMs(ms: number): number {
+  const d = new Date(ms);
+  return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+}
+
+function nextMatchingDayKey(startKey: string, filter: DayFilter | undefined, calendar?: WorkCalendarConfig | null): string | null {
+  let key = startKey;
+  for (let i = 0; i < 400; i++) {
+    if (matchesDayFilter(key, filter, calendar)) return key;
+    key = addDaysKey(key, 1);
+  }
+  return null;
+}
+
+function firstAutoDueOnDay(dayKey: string, rule: RecurrenceRule): number {
+  const first = intervalWindowsOf(rule)[0];
+  const targetMin = Math.min(first.startMin + intervalMinutesOf(rule), first.endMin);
+  return dayAtMin(dayKey, targetMin);
+}
+
+/** 签到间隔任务创建或切规则时的初始下次提醒时刻 */
+export function initialIntervalDue(
+  rule: RecurrenceRule, nowMs: number, calendar?: WorkCalendarConfig | null,
+): number | null {
+  if (!isCheckinRule(rule)) return null;
+  if (rule.startMode === 'manual') return null;
+  const today = dayKeyOf(nowMs);
+  const wins = intervalWindowsOf(rule);
+  const stepMin = intervalMinutesOf(rule);
+  if (matchesDayFilter(today, rule.dayFilter, calendar)) {
+    const curMin = minOfMs(nowMs);
+    for (let i = 0; i < wins.length; i++) {
+      const w = wins[i];
+      if (curMin < w.startMin) return dayAtMin(today, Math.min(w.startMin + stepMin, w.endMin));
+      if (curMin <= w.endMin) {
+        const cand = nowMs + stepMin * MIN;
+        if (dayKeyOf(cand) === today && minOfMs(cand) <= w.endMin) return cand;
+        if (i + 1 < wins.length) return dayAtMin(today, wins[i + 1].startMin);
+        break;
+      }
+    }
+  }
+  const nextDay = nextMatchingDayKey(addDaysKey(today, 1), rule.dayFilter, calendar);
+  return nextDay ? firstAutoDueOnDay(nextDay, rule) : null;
+}
+
+/** 点击「签到」后按当前时刻重算下一轮提醒时刻 */
+export function nextIntervalAfterCheckin(
+  rule: RecurrenceRule, nowMs: number, countAfterCheckin: number, calendar?: WorkCalendarConfig | null,
+): number | null {
+  if (!isCheckinRule(rule)) return null;
+  const today = dayKeyOf(nowMs);
+  const manual = rule.startMode === 'manual';
+  const goalReached = typeof rule.dailyGoal === 'number' && rule.dailyGoal > 0 && countAfterCheckin >= rule.dailyGoal;
+  if (goalReached) {
+    if (manual) return null;
+    const nextDay = nextMatchingDayKey(addDaysKey(today, 1), rule.dayFilter, calendar);
+    return nextDay ? firstAutoDueOnDay(nextDay, rule) : null;
+  }
+  const wins = intervalWindowsOf(rule);
+  const candMs = nowMs + intervalMinutesOf(rule) * MIN;
+  if (matchesDayFilter(today, rule.dayFilter, calendar) && dayKeyOf(candMs) === today) {
+    const candMin = minOfMs(candMs);
+    for (const w of wins) {
+      if (candMin >= w.startMin && candMin <= w.endMin) return candMs;
+      if (candMin < w.startMin) return dayAtMin(today, w.startMin);
+    }
+  }
+  if (manual) return null;
+  const nextDay = nextMatchingDayKey(addDaysKey(today, 1), rule.dayFilter, calendar);
+  return nextDay ? firstAutoDueOnDay(nextDay, rule) : null;
+}
+
+/** 签到任务离开当前窗口或跨天时返回翻篇后的新 dueAt（或 null）；仍在窗口内返回 undefined */
+export function rolloverIntervalDueIfExpired(
+  rule: RecurrenceRule,
+  dueAt: number | null,
+  nowMs: number,
+  todayCount: number,
+  calendar?: WorkCalendarConfig | null,
+): number | null | undefined {
+  if (!isCheckinRule(rule) || dueAt === null || dueAt > nowMs) return undefined;
+  const dueDay = dayKeyOf(dueAt);
+  const nowDay = dayKeyOf(nowMs);
+  const wins = intervalWindowsOf(rule);
+  const sameValidDay = dueDay === nowDay && matchesDayFilter(nowDay, rule.dayFilter, calendar);
+  if (sameValidDay) {
+    const dueMin = minOfMs(dueAt);
+    const nowMin = minOfMs(nowMs);
+    const dueWin = wins.find((w) => dueMin >= w.startMin && dueMin <= w.endMin);
+    if (dueWin && nowMin <= dueWin.endMin) return undefined;
+  }
+  const goalReached = typeof rule.dailyGoal === 'number' && rule.dailyGoal > 0 && todayCount >= rule.dailyGoal;
+  const manual = rule.startMode === 'manual';
+  if (!goalReached && matchesDayFilter(nowDay, rule.dayFilter, calendar)) {
+    const nowMin = minOfMs(nowMs);
+    for (const w of wins) {
+      if (nowMin < w.startMin) {
+        if (manual && todayCount === 0) return null;
+        return manual ? dayAtMin(nowDay, w.startMin)
+          : (dueDay === nowDay ? dayAtMin(nowDay, w.startMin) : dayAtMin(nowDay, Math.min(w.startMin + intervalMinutesOf(rule), w.endMin)));
+      }
+      if (nowMin <= w.endMin) {
+        if (manual) return todayCount > 0 ? Math.min(nowMs + intervalMinutesOf(rule) * MIN, dayAtMin(nowDay, w.endMin)) : null;
+        const first = dayAtMin(nowDay, Math.min(w.startMin + intervalMinutesOf(rule), w.endMin));
+        return first > nowMs ? first : Math.min(nowMs + intervalMinutesOf(rule) * MIN, dayAtMin(nowDay, w.endMin));
+      }
+    }
+  }
+  if (manual) return null;
+  const nextDay = nextMatchingDayKey(addDaysKey(nowDay, 1), rule.dayFilter, calendar);
+  return nextDay ? firstAutoDueOnDay(nextDay, rule) : null;
+}
+
+/** 构造本次签到后的 CheckinState */
+export function nextCheckinState(prev: CheckinState | null | undefined, nowMs: number): CheckinState {
+  const today = dayKeyOf(nowMs);
+  const count = prev && prev.day === today ? Math.max(0, prev.count) + 1 : 1;
+  return { day: today, count, lastAt: nowMs };
+}
+
+/** 日历配置变更后，重排未来落入非生效日的活跃周期/签到任务 */
+export function realignDueForCalendar(
+  p: Pick<Pursuit, 'status' | 'dueAt' | 'recurrence'>,
+  nowMs: number,
+  calendar?: WorkCalendarConfig | null,
+): number | null | undefined {
+  if (p.status !== 'active' || !p.recurrence) return undefined;
+  const filter = p.recurrence.dayFilter;
+  if (!filter || filter === 'all') return undefined;
+  if (p.dueAt === null || p.dueAt <= nowMs) return undefined;
+  if (matchesDayFilter(dayKeyOf(p.dueAt), filter, calendar)) return undefined;
+  if (isCheckinRule(p.recurrence)) return initialIntervalDue(p.recurrence, nowMs, calendar);
+  const d = new Date(p.dueAt);
+  const nextDay = nextMatchingDayKey(addDaysKey(dayKeyOf(p.dueAt), 1), filter, calendar);
+  if (!nextDay) return undefined;
+  const dt = parseDayKey(nextDay)!;
+  dt.setHours(d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+  return dt.getTime();
+}
+
+function alignByDayFilter(d: Date, filter: DayFilter | undefined, calendar?: WorkCalendarConfig | null): void {
+  if (!filter || filter === 'all') return;
+  for (let i = 0; i < 400; i++) {
+    if (matchesDayFilter(dayKeyOf(d.getTime()), filter, calendar)) return;
+    d.setDate(d.getDate() + 1);
+  }
+}
+
+/** 下一次发生时间。每个频率只认自己的字段，支持按工作日历过滤生效日 */
+export function nextOccurrence(
+  fromMs: number, rule: RecurrenceRule, calendar?: WorkCalendarConfig | null,
+): number | null {
+  if (rule.freq === 'interval') return initialIntervalDue(rule, fromMs, calendar);
   const base = new Date(fromMs);
   const d = new Date(fromMs);
 
   switch (rule.freq) {
     case 'daily':
       d.setDate(d.getDate() + 1);
+      alignByDayFilter(d, rule.dayFilter, calendar);
       break;
     case 'weekly': {
       const wanted = rule.byWeekday?.length ? new Set(rule.byWeekday) : null;
       if (!wanted) {
         d.setDate(d.getDate() + 7);
+        alignByDayFilter(d, rule.dayFilter, calendar);
         break;
       }
       d.setDate(d.getDate() + 1);
       let guard = 0;
-      while (!wanted.has(d.getDay()) && guard++ < 7) d.setDate(d.getDate() + 1);
+      while ((!wanted.has(d.getDay()) || !matchesDayFilter(dayKeyOf(d.getTime()), rule.dayFilter, calendar)) && guard++ < 400) {
+        d.setDate(d.getDate() + 1);
+      }
       break;
     }
     case 'monthly': {
@@ -116,6 +307,7 @@ export function nextOccurrence(fromMs: number, rule: RecurrenceRule): number | n
       d.setDate(1);
       d.setMonth(d.getMonth() + 1);
       setDayClamped(d, day);
+      alignByDayFilter(d, rule.dayFilter, calendar);
       break;
     }
     case 'quarterly': {
@@ -123,13 +315,18 @@ export function nextOccurrence(fromMs: number, rule: RecurrenceRule): number | n
       d.setDate(1);
       d.setMonth(d.getMonth() + 3);
       setDayClamped(d, day);
+      alignByDayFilter(d, rule.dayFilter, calendar);
       break;
     }
     case 'yearly': {
       const month = rule.byMonth !== undefined ? rule.byMonth - 1 : base.getMonth();
       const day = rule.byMonthday ?? base.getDate();
       let candidate = yearlyAt(base, base.getFullYear(), month, day);
-      if (candidate.getTime() <= fromMs) candidate = yearlyAt(base, base.getFullYear() + 1, month, day);
+      alignByDayFilter(candidate, rule.dayFilter, calendar);
+      if (candidate.getTime() <= fromMs) {
+        candidate = yearlyAt(base, base.getFullYear() + 1, month, day);
+        alignByDayFilter(candidate, rule.dayFilter, calendar);
+      }
       return candidate.getTime();
     }
   }
@@ -138,10 +335,13 @@ export function nextOccurrence(fromMs: number, rule: RecurrenceRule): number | n
 }
 
 // 迟到或静音只改变本次投递时刻。跨过多个周期时跳过漏掉的档，不从实际唤醒时间重新排期。
-export function nextScheduledDue(due: number, rule: RecurrenceRule, now: number): number | null {
+export function nextScheduledDue(
+  due: number, rule: RecurrenceRule, now: number, calendar?: WorkCalendarConfig | null,
+): number | null {
+  if (rule.freq === 'interval') return initialIntervalDue(rule, now, calendar);
   let cursor = due;
   while (true) {
-    const next = nextOccurrence(cursor, rule);
+    const next = nextOccurrence(cursor, rule, calendar);
     if (next === null || !(next > cursor)) return null;
     if (next > now) return next;
     cursor = next;
@@ -167,9 +367,11 @@ function nextDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requeste
   return p.dueAt !== null && p.dueAt > nowMs ? Math.min(p.dueAt, fallback) : fallback;
 }
 
-export function followupDue(p: Pursuit, strength: ReminderStrength, nowMs: number, requested: number): number {
+export function followupDue(
+  p: Pursuit, strength: ReminderStrength, nowMs: number, requested: number, calendar?: WorkCalendarConfig | null,
+): number {
   if (p.recurrence && !Number.isFinite(requested)) {
-    return nextScheduledDue(p.dueAt ?? nowMs, p.recurrence, nowMs) ?? nextDue(p, strength, nowMs, requested);
+    return nextScheduledDue(p.dueAt ?? nowMs, p.recurrence, nowMs, calendar) ?? nextDue(p, strength, nowMs, requested);
   }
   return nextDue(p, strength, nowMs, requested);
 }

@@ -11,10 +11,15 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 vi.mock('../widgets', () => ({ openStepsDialog, openDateTimePicker }));
 vi.mock('../theme', () => ({ applyTheme: vi.fn(), loadTheme: vi.fn() }));
-vi.mock('../api', () => ({ serverNow: () => Date.now(), hhmm: vi.fn(), dayLabel: vi.fn(), lateBy: vi.fn() }));
+vi.mock('../api', () => ({
+  serverNow: () => Date.now(), hhmm: vi.fn(), dayLabel: vi.fn(), lateBy: vi.fn(),
+  isCheckinPursuit: (p?: { recurrence?: { freq?: string } | null }) => p?.recurrence?.freq === 'interval',
+  checkinCountToday: (p?: { checkinState?: { count?: number } | null }) => p?.checkinState?.count ?? 0,
+}));
 
-function show(id: string, version: number, recurring = false) {
-  const items = [{ id, version, text: id, recurrence: recurring ? { freq: 'daily' } : null, steps: [], deviceIds: [], dueAt: Date.now() }];
+function show(id: string, version: number, recurrence: { freq: string; dailyGoal?: number } | boolean | null = false) {
+  const rec = recurrence === true ? { freq: 'daily' } : recurrence === false ? null : recurrence;
+  const items = [{ id, version, text: id, recurrence: rec, steps: [], deviceIds: [], dueAt: Date.now() }];
   listeners.get('takeover:show')!({ payload: { items, index: 0 } });
 }
 
@@ -68,6 +73,13 @@ describe('桌面强提醒事件', () => {
     expect(emit).not.toHaveBeenCalled();
     click('done');
     expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'daily', version: 2 });
+  });
+
+  it('签到间隔事项展示签到主按钮，回车直接触发签到而非结束系列', () => {
+    show('water', 3, { freq: 'interval', dailyGoal: 8 });
+    expect(document.querySelector('#tk-acts')!.innerHTML).toContain('签到 · 开始下一轮');
+    listeners.get('keydown')!({ target: document.body, key: 'Enter', preventDefault: vi.fn() });
+    expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'checkin', pursuitId: 'water', version: 3 });
   });
 
   it('队列重绘后的第二次点击不会完成下一条', () => {

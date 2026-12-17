@@ -7,7 +7,7 @@ import type {
   AgentScope, CreatePursuitRequest, FollowupAction, FollowupRequest,
   FocusResult, Importance, Pursuit, PursuitStatus,
 } from '../../../shared/types.js';
-import { FOLLOWUP_ACTIONS } from '../../../shared/types.js';
+import { FOLLOWUP_ACTIONS, validRecurrenceRule } from '../../../shared/types.js';
 import { buildFocus, decompose, followUp, reprioritize } from '../drive.js';
 import { clonePursuit, createPursuit, getPursuit, listPursuits, setStatus } from '../repo/pursuits.js';
 import { hub } from '../hub.js';
@@ -601,7 +601,10 @@ function buildCreateRequest(args: Record<string, unknown>): CreatePursuitRequest
     req.importance = n as Importance;
   }
   if (args.dueAt !== undefined) req.dueAt = args.dueAt as CreatePursuitRequest['dueAt'];
-  if (args.recurrence !== undefined) req.recurrence = args.recurrence as CreatePursuitRequest['recurrence'];
+  if (args.recurrence !== undefined) {
+    if (!validRecurrenceRule(args.recurrence)) throw new Error('recurrence 重复规则不合法');
+    req.recurrence = args.recurrence as CreatePursuitRequest['recurrence'];
+  }
   if (args.context !== undefined) req.context = args.context as CreatePursuitRequest['context'];
   if (args.commitment !== undefined) req.commitment = args.commitment as CreatePursuitRequest['commitment'];
 

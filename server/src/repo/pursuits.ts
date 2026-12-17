@@ -1,12 +1,14 @@
 import { changedPlan, type PlanHistory } from '../../../shared/deadline.js';
 import {
-  defaultDueMs, importanceForStrength, strengthOfImportance,
-  type Commitment, type CreatePursuitRequest, type EntryKind, type Importance,
+  defaultDueMs, importanceForStrength, isCheckinRule, strengthOfImportance,
+  type CheckinState, type Commitment, type CreatePursuitRequest, type EntryKind, type Importance,
   type Pursuit, type PursuitContext, type PursuitStatus, type RecurrenceRule, type StartLead,
-  type Step, type UpdatePursuitRequest,
+  type Step, type UpdatePursuitRequest, type WorkCalendarConfig,
 } from '../../../shared/types.js';
+import { initialIntervalDue, realignDueForCalendar } from '../policy.js';
 import { one, rows, toDt, toMs, tx, type Tx } from '../db.js';
 import { ackPendingForPursuit } from './nudges.js';
+import { getSettings } from './settings.js';
 import { completeAllSteps, insertSteps, mapStep, type StepRow } from './steps.js';
 
 interface PursuitRow {
@@ -24,6 +26,7 @@ interface PursuitRow {
   progressed_at: Date | null;
   start_lead: string;
   recurrence: RecurrenceRule | null;
+  checkin_state: CheckinState | null;
   context: PursuitContext | null;
   commitment: Commitment | null;
   status: string;
@@ -59,6 +62,7 @@ export function mapPursuit(row: any, steps: Step[], deviceIds: string[], nowMs: 
     progressedAt: toMs(r.progressed_at) ?? undefined,
     startLead: (r.start_lead as StartLead) ?? 'due',
     recurrence: r.recurrence ?? null,
+    checkinState: r.checkin_state ?? null,
     context: r.context ?? null,
     commitment: r.commitment ?? null,
     status: r.status as PursuitStatus,
@@ -145,7 +149,16 @@ async function replaceDevices(q: Tx, pursuitId: string, userId: string, deviceId
 
 export async function createPursuit(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
   const importance = req.strength ? importanceForStrength(req.strength) : req.importance ?? 1;
-  const dueAt = toDt(req.dueAt) ?? new Date(defaultDueMs(strengthOfImportance(importance), Date.now()));
+  let dueAt = toDt(req.dueAt);
+  if (dueAt === null) {
+    if (isCheckinRule(req.recurrence)) {
+      const settings = await getSettings(userId);
+      const next = initialIntervalDue(req.recurrence!, Date.now(), settings.calendar);
+      dueAt = toDt(next);
+    } else if (req.dueAt === undefined) {
+      dueAt = new Date(defaultDueMs(strengthOfImportance(importance), Date.now()));
+    }
+  }
   const id = await tx(async (q) => {
     const r = await q.one<{ id: string }>(
       `INSERT INTO pursuits
@@ -167,7 +180,7 @@ export async function createPursuit(userId: string, req: CreatePursuitRequest): 
        req.context ?? null,
        req.commitment ?? null,
        (req.status ?? 'active') as PursuitStatus,
-       'app', { originalDue: dueAt.getTime() }],
+       'app', { originalDue: dueAt ? dueAt.getTime() : null }],
     );
     if (!r) throw new Error('INSERT_FAILED');
     if (req.steps?.length) await insertSteps(q, r.id, userId, req.steps);
@@ -237,7 +250,16 @@ export async function updatePursuit(
       add('due_at', due);
     }
     if ('startLead' in req) add('start_lead', req.startLead ?? 'due');
-    if ('recurrence' in req) add('recurrence', req.recurrence);
+    if ('recurrence' in req) {
+      add('recurrence', req.recurrence);
+      if (isCheckinRule(req.recurrence) && !('dueAt' in req)) {
+        const settings = await getSettings(userId);
+        const next = initialIntervalDue(req.recurrence!, Date.now(), settings.calendar);
+        const due = toDt(next);
+        add('due_at', due);
+        moved = true;
+      }
+    }
     if ('context' in req) add('context', req.context);
     if ('commitment' in req) add('commitment', req.commitment);
     if (req.status !== undefined) {
@@ -306,6 +328,42 @@ export async function advanceCycle(q: Tx, id: string, userId: string, dueAt: num
       WHERE id = $1 AND user_id = $2 AND version = $5`,
     [id, userId, toDt(dueAt), dueAt, version],
   );
+}
+
+export async function rolloverIntervalDue(
+  q: Tx, id: string, userId: string, dueAt: number | null, version: number,
+): Promise<void> {
+  await q.run(
+    `UPDATE pursuits SET due_at = $3, last_activity_at = now(), updated_at = now(), version = version + 1
+      WHERE id = $1 AND user_id = $2 AND version = $4`,
+    [id, userId, toDt(dueAt), version],
+  );
+}
+
+export async function realignPursuitsForCalendar(
+  userId: string, calendar?: WorkCalendarConfig | null,
+): Promise<Pursuit[]> {
+  const nowMs = Date.now();
+  const active = await listPursuits(userId, { status: 'active' });
+  const updated: Pursuit[] = [];
+  for (const p of active) {
+    const nextDue = realignDueForCalendar(p, nowMs, calendar);
+    if (nextDue === undefined || nextDue === p.dueAt) continue;
+    const ok = await tx(async (q) => {
+      const n = await q.run(
+        `UPDATE pursuits SET due_at = $3, updated_at = now(), version = version + 1
+          WHERE id = $1 AND user_id = $2 AND version = $4`,
+        [p.id, userId, toDt(nextDue), p.version],
+      );
+      if (n > 0) await ackPendingForPursuit(q, p.id, 'calendar-realign');
+      return n > 0;
+    });
+    if (ok) {
+      const fresh = await getPursuit(p.id, userId);
+      if (fresh) updated.push(fresh);
+    }
+  }
+  return updated;
 }
 
 export async function setImportance(

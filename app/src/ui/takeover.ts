@@ -3,7 +3,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
-import { dayLabel, hhmm, hostOf, lateBy, serverNow, type FollowupAction, type Pursuit } from '../api';
+import { checkinCountToday, dayLabel, hhmm, hostOf, isCheckinPursuit, lateBy, serverNow, type FollowupAction, type Pursuit } from '../api';
 import { ICO } from '../icons';
 import { completionLabel } from './recurrence-form';
 import { applyTheme, loadTheme } from '../theme';
@@ -85,24 +85,38 @@ function item(): Pursuit | null {
 
 function renderActions(p: Payload) {
   const more = p.index < p.items.length - 1;
-  const rule = p.items[p.index].recurrence;
+  const it = p.items[p.index];
+  const rule = it.recurrence;
+  const checkin = isCheckinPursuit(it);
 
-  el.acts.innerHTML = `
-    <button type="button" class="btn solid" data-act="done">
-      ${ICO.check(17)}<span>${completionLabel(rule, '完成整项')}</span>${rule ? '' : '<span class="tk-kbd">Enter</span>'}
-    </button>
-    <button type="button" class="btn tonal" data-act="smaller">${ICO.split(16)}<span>拆小步骤</span></button>
-    ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
-    <button type="button" class="btn danger tk-archive" data-act="archive">${ICO.archive(16)}<span>归档</span></button>`;
+  if (checkin) {
+    const cnt = checkinCountToday(it, serverNow());
+    const goal = rule?.dailyGoal;
+    const prog = goal ? `（今日 ${cnt}/${goal}）` : (cnt ? `（今日第 ${cnt + 1} 次）` : '');
+    el.acts.innerHTML = `
+      <button type="button" class="btn solid" data-act="checkin">
+        ${ICO.check(17)}<span>签到 · 开始下一轮${prog}</span><span class="tk-kbd">Enter</span>
+      </button>
+      ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
+      <button type="button" class="btn ghost" data-act="done">结束打卡计划</button>
+      <button type="button" class="btn danger tk-archive" data-act="archive">${ICO.archive(16)}<span>归档</span></button>`;
+  } else {
+    el.acts.innerHTML = `
+      <button type="button" class="btn solid" data-act="done">
+        ${ICO.check(17)}<span>${completionLabel(rule, '完成整项')}</span>${rule ? '' : '<span class="tk-kbd">Enter</span>'}
+      </button>
+      <button type="button" class="btn tonal" data-act="smaller">${ICO.split(16)}<span>拆小步骤</span></button>
+      ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
+      <button type="button" class="btn danger tk-archive" data-act="archive">${ICO.archive(16)}<span>归档</span></button>`;
+  }
 
   el.snooze.innerHTML = `
     <span class="lb">${ICO.clock(14)} 推迟到</span>
+    <button type="button" class="btn sm ghost" data-act="later" data-minutes="15">15 分钟后</button>
     <button type="button" class="btn sm ghost" data-act="later" data-minutes="30">30 分钟后</button>
     <button type="button" class="btn sm ghost" data-act="later" data-minutes="60">1 小时后</button>
     <button type="button" class="btn sm ghost" data-act="later" data-minutes="120">2 小时后</button>
     <button type="button" class="btn sm ghost" data-act="later" data-days="1">明天 9:00</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-days="3">3 天后</button>
-    <button type="button" class="btn sm ghost" data-act="later" data-days="7">下周</button>
     <button type="button" class="btn sm tonal" data-act="later-custom">自定义…</button>`;
 }
 
@@ -226,6 +240,7 @@ async function act(kind: string, anchor: HTMLElement) {
       if (step) await emit('takeover:step', { id: it.id, version: it.version, step: step.id });
       break;
     }
+    case 'checkin': await send(it, 'checkin'); break;
     case 'done': await send(it, 'done'); break;
     case 'smaller': await askSteps(it); break;
     case 'later': {
@@ -270,8 +285,9 @@ document.addEventListener('keydown', (ev) => {
     if (ev.target !== document.body && ev.target !== el.root && ev.target !== document.documentElement) return;
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     ev.preventDefault();
-    // 重复事项的完成会终止后续提醒，只接受明确的按钮操作。
-    if (!item()?.recurrence) void act('done', el.root);
+    // 签到型支持 Enter 直接签到；普通重复事项的完成会终止后续提醒，只接受明确点击。
+    if (isCheckinPursuit(item())) void act('checkin', el.root);
+    else if (!item()?.recurrence) void act('done', el.root);
   }
   if (ev.key === 'Escape') {
     void emit('takeover:close-blocked', {});

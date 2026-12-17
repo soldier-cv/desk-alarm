@@ -11,12 +11,18 @@ interface DropItem { value: string; label: string }
 
 let openEl: HTMLElement | null = null;
 let outsideHandler: ((ev: MouseEvent) => void) | null = null;
+let nestedClose: (() => void) | null = null;
 
 function isCompactViewport(): boolean {
   return window.innerWidth < 680;
 }
 
 function closeOpen() {
+  if (nestedClose) {
+    const fn = nestedClose;
+    nestedClose = null;
+    fn();
+  }
   if (outsideHandler) document.removeEventListener('mousedown', outsideHandler);
   outsideHandler = null;
   openEl?.remove();
@@ -30,6 +36,12 @@ function place(el: HTMLElement, anchor: HTMLElement) {
   const h = el.offsetHeight;
   const maxW = window.innerWidth - 12;
   const maxH = window.innerHeight - 12;
+  // 锚点已卸载或尺寸为 0 时居中显示，避免飞去左上角
+  if (!anchor.isConnected || (r.width === 0 && r.height === 0)) {
+    el.style.left = `${Math.max(8, Math.round((window.innerWidth - w) / 2))}px`;
+    el.style.top = `${Math.max(8, Math.round((window.innerHeight - h) / 2))}px`;
+    return;
+  }
   el.style.left = `${Math.max(8, Math.min(r.left, maxW - w))}px`;
   const below = r.bottom + 6;
   el.style.top = `${below + h <= maxH ? below : Math.max(8, r.top - h - 6)}px`;
@@ -37,7 +49,9 @@ function place(el: HTMLElement, anchor: HTMLElement) {
 
 function bindOutside(el: HTMLElement, anchor: HTMLElement) {
   outsideHandler = (ev) => {
-    if (!el.contains(ev.target as Node) && ev.target !== anchor) closeOpen();
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest('.tp-pop.nested')) return;
+    if (!el.contains(target) && target !== anchor) closeOpen();
   };
   setTimeout(() => document.addEventListener('mousedown', outsideHandler!), 0);
 }
@@ -51,6 +65,8 @@ export function openDropdown(
   closeOpen();
   const el = document.createElement('div');
   el.className = 'dp-pop dd-pop';
+  const rect = anchor.getBoundingClientRect();
+  if (rect.width > 0) el.style.minWidth = `${Math.max(152, Math.round(rect.width))}px`;
   el.innerHTML = items.map((it) => `
     <button type="button" class="dd-item${it.value === current ? ' on' : ''}" data-v="${esc(it.value)}">
       <span>${esc(it.label)}</span><span class="dd-check">${ICO.check(15)}</span>
@@ -95,10 +111,16 @@ export function openTimePicker(
   anchor: HTMLElement | null,
   value: string,
   onPick: (value: string) => void,
-  opts: { modal?: boolean } = {},
+  opts: { modal?: boolean; nested?: boolean } = {},
 ) {
+  const nested = Boolean(opts.nested && !opts.modal && anchor && !isCompactViewport());
   const asModal = opts.modal || !anchor || isCompactViewport();
-  if (!asModal) closeOpen();
+  if (nested) {
+    nestedClose?.();
+    nestedClose = null;
+  } else if (!asModal) {
+    closeOpen();
+  }
   const [h0, m0] = value.split(':').map(Number);
   let hh = Number.isFinite(h0) ? h0 : 0;
   let mm = Number.isFinite(m0) ? m0 : 0;
@@ -114,7 +136,7 @@ export function openTimePicker(
   };
 
   const el = document.createElement('div');
-  el.className = asModal ? 'dp-pop tp-pop inline-modal' : 'dp-pop tp-pop';
+  el.className = asModal ? 'dp-pop tp-pop inline-modal' : nested ? 'dp-pop tp-pop nested' : 'dp-pop tp-pop';
   el.tabIndex = -1;
 
   el.innerHTML = `
@@ -149,9 +171,21 @@ export function openTimePicker(
     </div>`;
 
   let mask: HTMLElement | null = null;
+  let nestedOutside: ((ev: MouseEvent) => void) | null = null;
   const close = () => {
-    if (mask) { mask.remove(); mask = null; }
-    else closeOpen();
+    if (nestedOutside) {
+      document.removeEventListener('mousedown', nestedOutside);
+      nestedOutside = null;
+    }
+    if (nested) {
+      el.remove();
+      if (nestedClose === close) nestedClose = null;
+    } else if (mask) {
+      mask.remove();
+      mask = null;
+    } else {
+      closeOpen();
+    }
   };
 
   const q = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
@@ -210,9 +244,7 @@ export function openTimePicker(
       const trackEl = cv.closest<HTMLElement>('.tp-col')!;
       const which = trackEl.dataset.col as 'h' | 'm';
       col = which;
-      const cells = [...trackEl.querySelectorAll('.tp-cv')];
-      const delta = cells.indexOf(cv) - PAD;
-      setCol(which, (which === 'h' ? hh : mm) + delta);
+      setCol(which, Number(cv.dataset.i));
       return;
     }
     const colEl = t.closest<HTMLElement>('.tp-col');
@@ -269,6 +301,13 @@ export function openTimePicker(
     mask.appendChild(dlg);
     mask.addEventListener('mousedown', (ev) => { if (ev.target === mask) close(); });
     document.body.appendChild(mask);
+  } else if (nested) {
+    nestedClose = close;
+    place(el, anchor!);
+    nestedOutside = (ev) => {
+      if (!el.contains(ev.target as Node) && ev.target !== anchor) close();
+    };
+    setTimeout(() => { if (nestedOutside) document.addEventListener('mousedown', nestedOutside); }, 0);
   } else {
     openEl = el;
     place(el, anchor!);
@@ -365,7 +404,7 @@ export function openDateTimePicker(opts: {
         const [h, m] = v.split(':').map(Number);
         hh = h; mm = m;
         render();
-      }, { modal: asModal });
+      }, { modal: asModal, nested: !asModal });
       return;
     }
     const day = t.closest<HTMLElement>('[data-day]');

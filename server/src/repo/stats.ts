@@ -71,6 +71,7 @@ export async function getMyStats(userId: string, timeZone?: string): Promise<MyS
        SELECT (p.completed_at AT TIME ZONE tz)::date AS day, count(*)::int AS done
          FROM pursuits p, zone
         WHERE p.user_id = $1 AND p.status IN ('done', 'archived') AND p.completed_at <= now()
+          AND COALESCE(p.recurrence->>'freq', '') <> 'interval'
         GROUP BY 1
      ), activity AS (
        SELECT (n.at AT TIME ZONE tz)::date AS day, count(*)::int AS focus,

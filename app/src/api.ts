@@ -2,27 +2,32 @@ import { isLocal, localRequest } from './local/runtime';
 import { Conflict } from './local/model';
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AddStepRequest, AgentScope, AgentToken, CreatePursuitRequest, Device, Followup,
-  FollowupAction, FollowupRequest, FocusResult, Importance, LoginResponse, MyStats,
-  NudgeLevel, Overview, Pursuit, PursuitStatus, RecurrenceRule, Role, ServerMessage, Settings,
-  Step, StepEdit, StepState, UpdatePursuitRequest, UpdateStepRequest, User,
+  AddStepRequest, AgentScope, AgentToken, CalendarDayOverride, CheckinState, CreatePursuitRequest,
+  DayFilter, Device, Followup, FollowupAction, FollowupRequest, FocusResult, HolidayDataset,
+  Importance, LoginResponse, MyStats, NudgeLevel, Overview, Pursuit, PursuitStatus, RecurrenceRule,
+  Role, ServerMessage, Settings, Step, StepEdit, StepState, TimeWindow, UpdatePursuitRequest,
+  UpdateStepRequest, User, WorkCalendarConfig,
 } from '../../shared/types';
-import { startAtOf } from '../../shared/types';
+import { isCheckinPursuit, isCheckinRule, startAtOf } from '../../shared/types';
+import { defaultWorkCalendar, normalizeWorkCalendar } from '../../shared/calendar';
+import { checkinCountToday, DEFAULT_INTERVAL_MIN, DEFAULT_INTERVAL_WINDOWS } from '../../shared/policy';
 import { applyPeriod } from './time-period';
 
 export type {
-  AddStepRequest, AgentScope, AgentToken, ClientMessage, Commitment, CreatePursuitRequest,
-  Device, EntryKind, Followup, FollowupAction, FollowupPrompt, FollowupRequest,
-  FocusItem, FocusResult, Importance, LoginResponse, MyStats, Nudge, NudgeChannel,
-  NudgeLevel, Overview, Platform, Pursuit, PursuitContext, PursuitStatus,
-  ReminderStrength,
-  RecurrenceRule, Role, ServerMessage, Settings, StartLead, Step, StepEdit, StepState, TransportName,
-  UpdatePursuitRequest, UpdateStepRequest, User,
+  AddStepRequest, AgentScope, AgentToken, CalendarDayOverride, CheckinState, ClientMessage,
+  Commitment, CreatePursuitRequest, DayFilter, Device, EntryKind, Followup, FollowupAction,
+  FollowupPrompt, FollowupRequest, FocusItem, FocusResult, HolidayDataset, Importance, LoginResponse,
+  MyStats, Nudge, NudgeChannel, NudgeLevel, Overview, Platform, Pursuit, PursuitContext,
+  PursuitStatus, ReminderStrength, RecurrenceRule, Role, ServerMessage, Settings, StartLead, Step,
+  StepEdit, StepState, TimeWindow, TransportName, UpdatePursuitRequest, UpdateStepRequest, User,
+  WorkCalendarConfig,
 } from '../../shared/types';
 
 export {
-  importanceForStrength, levelForStrength, strengthOfImportance, strengthOfLevel, startAtOf,
+  importanceForStrength, isCheckinPursuit, isCheckinRule, levelForStrength,
+  strengthOfImportance, strengthOfLevel, startAtOf,
 } from '../../shared/types';
+export { checkinCountToday, DEFAULT_INTERVAL_MIN, DEFAULT_INTERVAL_WINDOWS } from '../../shared/policy';
 
 export type PursuitView = 'today' | 'plan' | 'todo' | 'done' | 'archived';
 export type Urgency = 'none' | 'soon' | 'close' | 'due' | 'over';
@@ -62,6 +67,7 @@ export function countsOf(pursuits: Pursuit[]): CountsResult {
     counts[p.status] = (counts[p.status] ?? 0) + 1;
     if (p.status === 'done' || p.status === 'archived') continue;
     todo++;
+    if (isCheckinPursuit(p)) continue;
     if (p.dueAt === null) { undated++; continue; }
     if (p.dueAt <= end.getTime()) today++;
     else {
@@ -70,6 +76,18 @@ export function countsOf(pursuits: Pursuit[]): CountsResult {
     }
   }
   return { counts, pendingFollowup: 0, todo, today, week, undated, nextDueAt };
+}
+
+/** 今日页顶部「日常打卡」条带成员：活跃的签到间隔任务，到点待签优先 */
+export function checkinStrip(list: Pursuit[], now = serverNow()): Pursuit[] {
+  return list
+    .filter((p) => p.status === 'active' && isCheckinPursuit(p))
+    .sort((a, b) => {
+      const aDue = a.dueAt !== null && a.dueAt <= now ? 0 : 1;
+      const bDue = b.dueAt !== null && b.dueAt <= now ? 0 : 1;
+      if (aDue !== bDue) return aDue - bDue;
+      return (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.createdAt - b.createdAt;
+    });
 }
 
 export interface AdvanceStrip {
@@ -84,7 +102,7 @@ export function advanceStrip(list: Pursuit[], now = serverNow()): AdvanceStrip {
   const end = new Date(now);
   end.setHours(23, 59, 59, 999);
   const members = list
-    .filter((p) => p.status !== 'done' && p.status !== 'archived' &&
+    .filter((p) => p.status !== 'done' && p.status !== 'archived' && !isCheckinPursuit(p) &&
       startAtOf(p) <= now && (p.dueAt === null || p.dueAt > end.getTime()))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
   return {
@@ -110,7 +128,7 @@ export function filterForView(
     const end = new Date(now);
     end.setHours(23, 59, 59, 999);
     return list.filter((p) =>
-      p.status !== 'done' && p.status !== 'archived' &&
+      p.status !== 'done' && p.status !== 'archived' && !isCheckinPursuit(p) &&
       p.dueAt !== null && p.dueAt <= end.getTime());
   }
   if (view === 'plan' || view === 'todo') {
@@ -214,6 +232,7 @@ const DEFAULT_SETTINGS: Settings = {
   quietEndMin: 7 * 60,
   focusAtMin: 9 * 60,
   sound: 'system',
+  calendar: defaultWorkCalendar(),
 };
 
 export const DEFAULT_CONFIG: Config = {
@@ -236,7 +255,11 @@ export function loadConfig(): Config {
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
-      settings: { ...DEFAULT_SETTINGS, ...s },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...s,
+        calendar: normalizeWorkCalendar(s.calendar),
+      },
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -454,6 +477,11 @@ export const api = {
 
   patchSettings: (p: Partial<Settings>) =>
     req<{ settings: Settings }>('/settings', { method: 'PATCH', body: JSON.stringify(p) }),
+
+  syncCalendar: (body?: { remoteUrl?: string; years?: number[] }) =>
+    req<{ ok: boolean; message?: string; settings: Settings; years?: number[]; sourceUsed?: string }>(
+      '/calendar/sync', { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
 
   myStats: () => {
     const zone = isLocal() ? undefined : Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -873,17 +901,23 @@ export const IMPORTANCE_LABEL: Record<Importance, string> = {
 
 export const FREQ_LABEL: Record<RecurrenceRule['freq'] | 'none', string> = {
   none: '不重复', daily: '每天', weekly: '每周几', monthly: '每月几号',
-  quarterly: '每季度几号', yearly: '每年几月几号',
+  quarterly: '每季度几号', yearly: '每年几月几号', interval: '间隔打卡',
+};
+
+export const DAY_FILTER_LABEL: Record<DayFilter, string> = {
+  all: '每天', workday: '仅工作日', offday: '仅休息日',
 };
 
 export const FOLLOWUP_ACTION_LABEL: Record<string, string> = {
   done: '完成', partial: '推了一点（未完成）', later: '延期',
-  smaller: '拆小', archive: '归档', reopen: '撤回', ignored: '忽略',
+  smaller: '拆小', archive: '归档', reopen: '撤回', ignored: '忽略', checkin: '签到',
 };
 
 /** 列表行上直接可点的跟进动作，按状态派生；归档项没有跟进动作 */
-export function rowActions(status: PursuitStatus): FollowupAction[] {
-  return status === 'done' ? ['archive', 'reopen'] : status === 'archived' ? [] : ['done'];
+export function rowActions(status: PursuitStatus, recurrence?: RecurrenceRule | null): FollowupAction[] {
+  if (status === 'done') return ['archive', 'reopen'];
+  if (status === 'archived') return [];
+  return isCheckinRule(recurrence) ? ['checkin'] : ['done'];
 }
 
 /** 用户常用逗号分隔，别让多个步骤挤成一条 */

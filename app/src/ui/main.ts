@@ -10,18 +10,23 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { autoUpdateEnabled, initUpdater, onUpdateChange, openAbout, setAutoUpdate, updateBadge } from '../about';
 import {
-  ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
-  hhmm, hostOf, importanceForStrength, lateBy, levelForStrength, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized,
+  ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
+  hhmm, hostOf, importanceForStrength, isCheckinPursuit, lateBy, levelForStrength, loadConfig,
+  normalizeBaseUrl, noteFollowup, onUnauthorized,
   parseInput, probeServer, saveConfig, serverNow, staleLabel, switchServer,
-  versionOf, warmthOf, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
+  versionOf, warmthOf, DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
   filterForView, countsOf, advanceStrip, advanceDueLabel, startAtOf,
-  type CountsResult, type Device, type Followup, type FollowupAction, type FocusResult,
+  type CountsResult, type DayFilter, type Device, type Followup, type FollowupAction, type FocusResult,
   type PursuitGroup,
   type MyStats, type Pursuit, type PursuitStatus, type PursuitView,
   type ReminderStrength, type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
-import { buildRecurrence, completionLabel, fieldsFor, ruleFields, type Freq } from './recurrence-form';
+import {
+  ALLDAY_WINDOWS_TEXT, WORKDAY_WINDOWS_TEXT, buildRecurrence, completionLabel, fieldsFor,
+  ruleFields, type Freq, type RuleFields,
+} from './recurrence-form';
+import { checkinSummary, friendlyScheduleError, mountWorkCalendar, openCreateCheckinDialog } from './calendar-panel';
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
 import { THEMES, applyTheme, loadTheme, saveTheme } from '../theme';
@@ -75,12 +80,13 @@ function send(name: string, payload: unknown = {}) {
   void emit(name, payload).catch(() => {});
 }
 
-type View = PursuitView | 'mystats' | 'dashboard' | 'tokens' | 'settings';
+type View = PursuitView | 'calendar' | 'mystats' | 'dashboard' | 'tokens' | 'settings';
 
 const VIEWS: Record<View, string> = {
   today: '今日待办',
   plan: '计划',
   todo: '全部待办',
+  calendar: '工作日历',
   done: '已完成',
   archived: '已归档',
   mystats: '推进看板',
@@ -204,15 +210,34 @@ function selectedWeekdays(raw: string): Set<number> {
   return set;
 }
 
-function ruleFieldsHtml(
-  freq: string,
-  rf: { byWeekday: string; byMonthday: string; byMonth: string },
-): string {
+function ruleFieldsHtml(freq: string, rf: RuleFields): string {
   const shown = fieldsFor(freq as Freq);
   if (!shown.length) return '';
   const label = freq === 'yearly' ? '几号' : freq === 'quarterly' ? '每季度几号' : '每月几号';
   const pickedDays = selectedWeekdays(rf.byWeekday);
   return `
+    ${shown.includes('interval') ? `
+      <div class="rule-grid">
+        <label>间隔（分钟）<input class="input" id="f-interval-min" type="number" min="5" max="720" value="${esc(rf.intervalMin)}"></label>
+        <label>每日目标<input class="input" id="f-daily-goal" type="number" min="1" max="50" value="${esc(rf.dailyGoal)}" placeholder="不限"></label>
+      </div>
+      <div class="rule-sub">
+        <label>提醒时段
+          <input class="input mono" id="f-windows" value="${esc(rf.windows)}" placeholder="${WORKDAY_WINDOWS_TEXT}">
+        </label>
+        <div class="rule-presets">
+          <button type="button" class="btn sm ghost" data-win-preset="${WORKDAY_WINDOWS_TEXT}">工作时段</button>
+          <button type="button" class="btn sm ghost" data-win-preset="${ALLDAY_WINDOWS_TEXT}">全天</button>
+        </div>
+      </div>
+      <div class="rule-sub">
+        <span class="rule-sub-lbl">开始方式</span>
+        <div class="seg">
+          <button type="button" data-start-mode="auto" class="${rf.startMode === 'auto' ? 'on' : ''}">到点自动开始</button>
+          <button type="button" data-start-mode="manual" class="${rf.startMode === 'manual' ? 'on' : ''}">手动签到后开始</button>
+        </div>
+        <input type="hidden" id="f-start-mode" value="${esc(rf.startMode)}">
+      </div>` : ''}
     ${shown.includes('weekday') ? `
       <div class="wd-chips" id="f-wd-chips">
         ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${pickedDays.has(i) ? ' on' : ''}" data-wd="${i}">周${w}</button>`).join('')}
@@ -222,6 +247,18 @@ function ruleFieldsHtml(
       <div class="rule-grid">
         ${shown.includes('month') ? `<label>月份（1-12）<input class="input" id="f-bymonth" type="number" min="1" max="12" value="${esc(rf.byMonth)}"></label>` : ''}
         ${shown.includes('monthday') ? `<label>${label}<input class="input" id="f-bymonthday" type="number" min="1" max="31" value="${esc(rf.byMonthday)}"></label>` : ''}
+      </div>` : ''}
+    ${shown.includes('dayFilter') ? `
+      <div class="rule-sub">
+        <div class="ck-fld-head">
+          <span class="rule-sub-lbl">生效日期</span>
+          <button type="button" class="link-btn" data-act="open-calendar">设置日历</button>
+        </div>
+        <div class="seg">
+          ${(['all', 'workday', 'offday'] as DayFilter[]).map((df) => `
+            <button type="button" data-day-filter="${df}" class="${rf.dayFilter === df ? 'on' : ''}">${DAY_FILTER_LABEL[df]}</button>`).join('')}
+        </div>
+        <input type="hidden" id="f-day-filter" value="${esc(rf.dayFilter)}">
       </div>` : ''}
     <div class="set-actions"><button type="button" class="btn sm tonal" data-act="save-rule">保存重复规则</button></div>`;
 }
@@ -722,11 +759,12 @@ function countAll(): number {
 }
 
 function renderSidebar() {
-  const overdueCount = state.all.filter((p) => p.status !== 'done' && p.status !== 'archived' && p.dueAt !== null && p.dueAt <= serverNow()).length;
+  const overdueCount = state.all.filter((p) => p.status !== 'done' && p.status !== 'archived' && !isCheckinPursuit(p) && p.dueAt !== null && p.dueAt <= serverNow()).length;
   const nav: Array<[View, string, string, number, boolean]> = [
     ['today', '今日待办', ICO.today(19), state.counts?.today ?? 0, overdueCount > 0],
     ['plan', '计划', ICO.plan(19), state.counts?.todo ?? 0, false],
     ['todo', '全部待办', ICO.todo(19), state.counts?.todo ?? 0, false],
+    ['calendar', '工作日历', ICO.calendar(19), 0, false],
     ['mystats', '推进看板', ICO.stats(19), 0, false],
     ['done', '已完成', ICO.done(19), countOf('done'), false],
     ['archived', '已归档', ICO.archive(19), countOf('archived'), false],
@@ -763,14 +801,17 @@ function rowHtml(p: Pursuit): string {
   const u = warmthOf(p);
   const isDone = p.status === 'done';
   const isArchived = p.status === 'archived';
-  const actions = rowActions(p.status);
+  const checkin = isCheckinPursuit(p);
+  const actions = rowActions(p.status, p.recurrence);
+  const ci = checkin ? checkinSummary(p) : null;
 
   return `
   <div class="item u-${u}${isDone ? ' done' : ''}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}" data-u="${u}">
     <div class="it-main">
       <div class="it-time">
         ${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
-        <span>${esc(dueLabel(p))} · ${esc(staleLabel(p))}</span>
+        <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
+        ${checkin ? '<span class="tag">间隔打卡</span>' : ''}
         ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}
       </div>
       <div class="it-title">${esc(p.text)}</div>
@@ -783,8 +824,8 @@ function rowHtml(p: Pursuit): string {
     <div class="it-act">
       ${!isDone && !isArchived ? `
         <button type="button" class="btn icon-only sm hover-act" data-follow="later" data-id="${esc(p.id)}" title="延期">${ICO.clock(15)}</button>
-        <button type="button" class="btn icon-only sm hover-act" data-follow="smaller" data-id="${esc(p.id)}" title="拆小步骤">${ICO.split(15)}</button>` : ''}
-      ${actions.map((a) => `<button type="button" class="btn sm ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+        ${checkin ? '' : `<button type="button" class="btn icon-only sm hover-act" data-follow="smaller" data-id="${esc(p.id)}" title="拆小步骤">${ICO.split(15)}</button>`}` : ''}
+      ${actions.map((a) => `<button type="button" class="btn sm ${a === 'done' || a === 'checkin' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : (a === 'checkin' && ci ? ci.btnLabel : FOLLOWUP_ACTION_LABEL[a])}</button>`).join('')}
       ${isArchived ? `<button type="button" class="btn sm danger" data-del="${esc(p.id)}" title="永久删除">删除</button>` : ''}
     </div>
   </div>`;
@@ -818,6 +859,43 @@ function projectCards(list: Pursuit[]): string {
       <div class="p-top"><span class="p-name">${esc(r.name)}</span><span class="p-frac mono">${r.total} 条</span></div>
       <div class="p-next">${r.nextDueAt === null ? '暂无后续节点' : `下一个 <b>${esc(dayLabel(r.nextDueAt))} ${hhmm(r.nextDueAt)}</b>`} · 已完成 ${r.done} 条</div>
     </div>`).join('')}</div>`;
+}
+
+function checkinStripHtml(): string {
+  const now = serverNow();
+  const items = checkinStrip(state.all, now);
+  if (!items.length) {
+    return `<div class="checkin-bar empty-bar">
+      <span class="hint">日常打卡（喝水 / 起身 / 护眼）</span>
+      <button type="button" class="btn sm ghost" data-new-checkin="1">+ 新建打卡</button>
+    </div>`;
+  }
+  return `<div class="checkin-bar">
+    <div class="checkin-head">
+      <span>日常打卡（${items.length}）</span>
+      <button type="button" class="btn sm ghost" data-new-checkin="1">+ 新建打卡</button>
+    </div>
+    <div class="checkin-list">
+      ${items.map((p) => {
+        const ci = checkinSummary(p, now);
+        const df = p.recurrence?.dayFilter && p.recurrence.dayFilter !== 'all' ? DAY_FILTER_LABEL[p.recurrence.dayFilter] : '';
+        return `<div class="checkin-row${ci.dueNow ? ' due' : ''}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}">
+          <div class="ck-main">
+            <div class="ck-top">
+              <i class="ck-dot${ci.dueNow ? ' hot' : ci.goalReached ? ' ok' : ''}"></i>
+              <span class="ck-title">${esc(p.text)}</span>
+              <span class="ck-prog mono">${esc(ci.progressText)}</span>
+              ${df ? `<span class="tag">${esc(df)}</span>` : ''}
+            </div>
+            <div class="ck-sub mono">${esc(ci.nextText)}</div>
+          </div>
+          <div class="ck-act">
+            <button type="button" class="btn sm ${ci.dueNow ? 'solid' : 'tonal'}" data-follow="checkin" data-id="${esc(p.id)}">${esc(ci.btnLabel)}</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+  </div>`;
 }
 
 function stripHtml(): string {
@@ -911,11 +989,26 @@ function todayTail(): string {
   </div>`;
 }
 
+function renderCalendarView(box: HTMLElement) {
+  if (box.querySelector('.cal-page')) return;
+  const s = loadConfig().settings;
+  box.innerHTML = `<div class="cal-page">
+    <section class="set-card">
+      <div id="cal-page-host"></div>
+    </section>
+  </div>`;
+  mountWorkCalendar(box.querySelector<HTMLElement>('#cal-page-host')!, s.calendar, {
+    wide: true,
+    onSaved: () => void refresh(),
+  });
+}
+
 function renderList() {
   const box = $<HTMLDivElement>('#list');
   if (state.view === 'dashboard') { renderDashboard(box); return; }
   if (state.view === 'tokens') { renderTokens(box); return; }
   if (state.view === 'settings') { renderSettingsView(box); return; }
+  if (state.view === 'calendar') { renderCalendarView(box); return; }
   if (state.view === 'mystats') { renderStatsView(box); return; }
 
   const emptyCopy: Partial<Record<View, [string, string]>> = {
@@ -925,18 +1018,19 @@ function renderList() {
     done: [ICO.done(24), '暂无已完成事项'],
     archived: [ICO.archive(24), '暂无归档'],
   };
+  const checkins = state.view === 'today' ? checkinStripHtml() : '';
   const strip = state.view === 'today' ? stripHtml() : '';
   if (!state.pursuits.length) {
     const [ico, title] = emptyCopy[state.view] ?? [ICO.todo(24), '空的'];
     const bridge = state.view === 'today' ? todayBridge() : '';
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b></div>${bridge}${strip}`;
+    box.innerHTML = `${checkins}<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b></div>${bridge}${strip}`;
     return;
   }
 
   const cards = state.view === 'plan' ? projectCards(state.all) + projectRollupHtml() : '';
   const groups = groupPursuits(state.pursuits);
   const tail = state.view === 'today' ? todayTail() : '';
-  box.innerHTML = `${cards}${groups.map((g) => `
+  box.innerHTML = `${checkins}${cards}${groups.map((g) => `
     ${g.title ? `<div class="group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="g-cnt">${g.items.length}</span><span class="line"></span></div>` : ''}
     ${g.items.map(rowHtml).join('')}`).join('')}${strip}${tail}`;
 }
@@ -972,9 +1066,9 @@ function renderEditor() {
   const locked = p.status === 'archived';
   const ro = locked ? ' disabled' : '';
   const secBtns: string[] = [];
-  for (const a of (['later', 'smaller'] as FollowupAction[])) {
-    if (actionsFor(p.status).includes(a)) {
-      secBtns.push(`<button type="button" class="btn sm ed-foot-action" data-act="follow-${a}">${FOLLOWUP_ACTION_LABEL[a]}</button>`);
+  for (const a of (['checkin', 'later', 'smaller'] as FollowupAction[])) {
+    if (actionsFor(p.status, p.recurrence).includes(a)) {
+      secBtns.push(`<button type="button" class="btn sm ${a === 'checkin' ? 'tonal' : 'ed-foot-action'}" data-act="follow-${a}">${FOLLOWUP_ACTION_LABEL[a]}</button>`);
     }
   }
   secBtns.push(`<button type="button" class="btn sm ed-foot-action" data-act="clone">${ICO.clone(14)}克隆</button>`);
@@ -1064,10 +1158,15 @@ function renderEditor() {
       .map((v) => ({ value: v, label: FREQ_LABEL[v] }));
     openDropdown(ev.currentTarget as HTMLElement, items, freqBtn.dataset.v ?? freq, (v) => {
       const key = v as Freq;
-      const current = {
+      const current: RuleFields = {
         byWeekday: $<HTMLInputElement>('#f-byday')?.value ?? rf.byWeekday,
         byMonthday: $<HTMLInputElement>('#f-bymonthday')?.value ?? rf.byMonthday,
         byMonth: $<HTMLInputElement>('#f-bymonth')?.value ?? rf.byMonth,
+        dayFilter: (($<HTMLInputElement>('#f-day-filter')?.value ?? rf.dayFilter) || 'all') as DayFilter,
+        intervalMin: $<HTMLInputElement>('#f-interval-min')?.value ?? rf.intervalMin,
+        windows: $<HTMLInputElement>('#f-windows')?.value ?? rf.windows,
+        startMode: (($<HTMLInputElement>('#f-start-mode')?.value ?? rf.startMode) === 'manual' ? 'manual' : 'auto'),
+        dailyGoal: $<HTMLInputElement>('#f-daily-goal')?.value ?? rf.dailyGoal,
       };
       freqBtn.dataset.v = v;
       const label = freqBtn.querySelector<HTMLElement>('.trigger-label');
@@ -1077,7 +1176,7 @@ function renderEditor() {
         extra.innerHTML = ruleFieldsHtml(v, current);
         extra.hidden = fieldsFor(key).length === 0;
       }
-      if (key === 'none' || key === 'daily') {
+      if (key === 'none') {
         void api.update(p.id, { recurrence: buildRecurrence(key, current), version: versionOf(p) })
           .then(refresh).catch((err) => flashConflict(err, p.id));
       }
@@ -1087,8 +1186,8 @@ function renderEditor() {
 
 function renderAll() {
   if (!document.getElementById('list')) return;
-  const isFullPage = state.view === 'settings' || state.view === 'mystats' ||
-    state.view === 'dashboard' || state.view === 'tokens';
+  const isFullPage = state.view === 'settings' || state.view === 'calendar' ||
+    state.view === 'mystats' || state.view === 'dashboard' || state.view === 'tokens';
   const showCapture = state.view === 'today' || state.view === 'todo';
   const capBar = document.getElementById('capture-bar');
   if (capBar) capBar.hidden = !showCapture;
@@ -1202,6 +1301,11 @@ function renderSettingsView(box: HTMLElement) {
         <label>提示音<button type="button" class="input trigger" id="set-sound" data-v="${s.sound}"><span class="trigger-label">${s.sound === 'none' ? '静音' : s.sound === 'custom' ? '自定义' : '系统提示音'}</span><span class="trigger-arrow">${ICO.chevronDown(15)}</span></button></label>
       </div>
       <div class="set-actions"><button type="button" class="btn solid sm" id="set-save">保存推进设置</button><span id="set-msg" class="hint"></span></div>
+    </section>
+
+    <section class="set-card" id="set-calendar">
+      <h2>工作日历</h2>
+      <div id="set-calendar-host"></div>
     </section>
 
     <section class="set-card">
@@ -1322,6 +1426,8 @@ function renderSettingsView(box: HTMLElement) {
   $<HTMLButtonElement>('#set-about').onclick = () => openAbout();
   $<HTMLButtonElement>('#set-ping').onclick = () => void native('ping', { title: '试响', body: '能听到声音就说明这台设备通知正常' });
   $<HTMLButtonElement>('#set-save').onclick = () => void saveSettingsForm();
+  const calHost = box.querySelector<HTMLElement>('#set-calendar-host');
+  if (calHost) mountWorkCalendar(calHost, s.calendar, { onSaved: () => void refresh() });
   $<HTMLButtonElement>('#log-save').onclick = () => void saveLogPolicy();
   $<HTMLButtonElement>('#log-open').onclick = () => void nativeOk('open_logs_dir');
   box.querySelectorAll<HTMLElement>('[data-test-strength]').forEach((b) => {
@@ -1601,7 +1707,11 @@ function renderTokens(box: HTMLElement) {
           <section class="dash-card">
             <h3>签发新令牌</h3>
             <div class="fld"><label>名称</label><input class="input" id="tk-name" placeholder="如「Claude Code」"></div>
-            <div class="fld"><label>权限</label><select class="input" id="tk-scope"><option value="write">读写</option><option value="read">只读</option></select></div>
+            <div class="fld"><label>权限</label>
+              <button type="button" class="input trigger" id="tk-scope" data-v="write">
+                <span class="trigger-label">读写</span>
+                <span class="trigger-arrow">${ICO.chevronDown(15)}</span>
+              </button></div>
             <div class="fld"><label>绑定 machine-id（可选）</label>
               <input class="input mono" id="tk-mid" placeholder="留空则不绑定设备"></div>
             <div class="login-row">
@@ -1617,11 +1727,20 @@ function renderTokens(box: HTMLElement) {
       const el = box.querySelector<HTMLInputElement>('#tk-mid');
       if (el && id && !el.value) el.value = id;
     });
+    const scopeBtn = box.querySelector<HTMLButtonElement>('#tk-scope')!;
+    scopeBtn.onclick = () => {
+      openDropdown(scopeBtn, [
+        { value: 'write', label: '读写' }, { value: 'read', label: '只读' },
+      ], scopeBtn.dataset.v ?? 'write', (v) => {
+        scopeBtn.dataset.v = v;
+        scopeBtn.querySelector<HTMLElement>('.trigger-label')!.textContent = v === 'read' ? '只读' : '读写';
+      });
+    };
     const hint = box.querySelector<HTMLSpanElement>('#tk-hint')!;
     box.querySelector<HTMLButtonElement>('#tk-issue')!.onclick = async (ev) => {
       const name = box.querySelector<HTMLInputElement>('#tk-name')!.value.trim();
       if (!name) { hint.textContent = '先给令牌起个名字'; return; }
-      const scope = box.querySelector<HTMLSelectElement>('#tk-scope')!.value as 'read' | 'write';
+      const scope = (scopeBtn.dataset.v === 'read' ? 'read' : 'write') as 'read' | 'write';
       const machineId = box.querySelector<HTMLInputElement>('#tk-mid')!.value.trim();
       const btn = ev.currentTarget as HTMLButtonElement;
       btn.disabled = true;
@@ -1727,7 +1846,7 @@ async function refresh() {
   state.counts = countsOf(allRes.all);
   if (focus) state.focus = focus;
 
-  if (view === 'settings' || view === 'mystats' || view === 'dashboard' || view === 'tokens') {
+  if (view === 'settings' || view === 'calendar' || view === 'mystats' || view === 'dashboard' || view === 'tokens') {
     renderAll();
     return;
   }
@@ -1818,7 +1937,7 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
   }
   const p = takeover ?? findPursuit(id);
   if (!p && !extra.silent) { flash('这条已经不在了'); return; }
-  if (p && !actionsFor(p.status).includes(action)) {
+  if (p && !actionsFor(p.status, p.recurrence).includes(action)) {
     flash('当前状态不允许这个操作');
     void refresh();
     return;
@@ -1843,10 +1962,14 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
   };
   try {
     localHandled.set(id, Date.now());
-    await api.followup(id, body);
+    const res = await api.followup(id, body);
     noteFollowup(id, action);
     if (control.current?.id === id) control.acknowledge(action);
     if (dropTakeoverItem(id)) showTakeover();
+    if (action === 'checkin') {
+      const nextAt = res.pursuit?.dueAt;
+      flash(nextAt ? `已签到 · 下次 ${dayLabel(nextAt)} ${hhmm(nextAt)}` : '已签到 · 今日已收工');
+    }
     void refresh();
   } catch (e) {
     if (takeover && e instanceof ApiError && (e.status === 404 || (e.status === 409 && e.current))) {
@@ -1917,6 +2040,16 @@ async function finishStep(id: string, step: string) {
 
 function onListClick(ev: Event) {
   const t = ev.target as HTMLElement;
+  if (t.closest('[data-new-checkin]')) {
+    openCreateCheckinDialog({
+      onCreated: async (pursuit) => {
+        flash(`已创建打卡「${pursuit.text}」`);
+        await refresh();
+        selectPursuit(pursuit.id);
+      },
+    });
+    return;
+  }
   const next = t.closest<HTMLElement>('[data-next]');
   if (next) { void finishStep(next.dataset.id!, next.dataset.next!); return; }
   const review = t.closest<HTMLElement>('[data-review]');
@@ -1934,7 +2067,7 @@ function onListClick(ev: Event) {
 
 function onEditorClick(ev: Event) {
   const t = (ev.target as HTMLElement).closest<HTMLElement>(
-    '[data-act],[data-strength],[data-step-del],[data-wd],[data-start-lead]',
+    '[data-act],[data-strength],[data-step-del],[data-wd],[data-start-lead],[data-day-filter],[data-start-mode],[data-win-preset]',
   );
   const p = findPursuit(state.selected);
   if (!t) return;
@@ -1951,16 +2084,41 @@ function onEditorClick(ev: Event) {
 
   const savePatch = (patch: Record<string, unknown>) => {
     const cur = findPursuit(p.id) ?? p;
-    void api.update(cur.id, { ...patch, version: versionOf(cur) })
-      .then(() => {
-        const badge = document.getElementById('ed-saved');
-        if (badge) badge.textContent = '已保存';
-        void refresh();
-      }).catch((err) => flashConflict(err, p.id));
+      void api.update(cur.id, { ...patch, version: versionOf(cur) })
+        .then(() => {
+          const badge = document.getElementById('ed-saved');
+          if (badge) badge.textContent = '已保存';
+          void refresh();
+        }).catch((err) => {
+          if (err instanceof ApiError && err.status === 400 && /recurrence/i.test(err.message)) {
+            flash(friendlyScheduleError(err));
+            return;
+          }
+          flashConflict(err, p.id);
+        });
   };
 
   if (t.dataset.strength) { savePatch({ strength: t.dataset.strength }); return; }
   if (t.dataset.startLead) { savePatch({ startLead: t.dataset.startLead }); return; }
+  if (t.dataset.dayFilter) {
+    const val = t.dataset.dayFilter;
+    t.parentElement?.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === t));
+    const hidden = document.getElementById('f-day-filter') as HTMLInputElement | null;
+    if (hidden) hidden.value = val;
+    return;
+  }
+  if (t.dataset.startMode) {
+    const val = t.dataset.startMode;
+    t.parentElement?.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === t));
+    const hidden = document.getElementById('f-start-mode') as HTMLInputElement | null;
+    if (hidden) hidden.value = val;
+    return;
+  }
+  if (t.dataset.winPreset) {
+    const input = document.getElementById('f-windows') as HTMLInputElement | null;
+    if (input) input.value = t.dataset.winPreset;
+    return;
+  }
   if (t.dataset.wd !== undefined) {
     t.classList.toggle('on');
     const days = [...document.querySelectorAll<HTMLElement>('#f-wd-chips .wd-chip.on')]
@@ -1985,23 +2143,33 @@ function onEditorClick(ev: Event) {
       void api.addStep(p.id, { text }).then(refresh).catch((e) => flash(msgOf(e)));
       return;
     }
+    case 'open-calendar':
+      setView('calendar');
+      return;
     case 'clear-due': savePatch({ dueAt: null }); return;
     case 'clone': void runClone(p.id); return;
     case 'delete': void confirmAndDelete(p.id); return;
     case 'save-rule': {
       const freq = ($<HTMLButtonElement>('#f-freq').dataset.v ?? 'none') as Freq;
-      const fields = {
+      const fields: Partial<RuleFields> = {
         byWeekday: ($<HTMLInputElement>('#f-byday')?.value ?? '').trim(),
         byMonthday: ($<HTMLInputElement>('#f-bymonthday')?.value ?? '').trim(),
         byMonth: ($<HTMLInputElement>('#f-bymonth')?.value ?? '').trim(),
+        dayFilter: (($<HTMLInputElement>('#f-day-filter')?.value ?? 'all') || 'all') as DayFilter,
+        intervalMin: ($<HTMLInputElement>('#f-interval-min')?.value ?? '').trim(),
+        windows: ($<HTMLInputElement>('#f-windows')?.value ?? '').trim(),
+        startMode: (($<HTMLInputElement>('#f-start-mode')?.value ?? 'auto') === 'manual' ? 'manual' : 'auto'),
+        dailyGoal: ($<HTMLInputElement>('#f-daily-goal')?.value ?? '').trim(),
       };
       savePatch({ recurrence: buildRecurrence(freq, fields) });
       return;
     }
     case 'more': {
+      const allowed = actionsFor(p.status, p.recurrence);
       const items = [
-        ...(actionsFor(p.status).includes('reopen') ? [{ value: 'reopen', label: '撤回' }] : []),
-        ...(actionsFor(p.status).includes('archive') ? [{ value: 'archive', label: '归档' }] : []),
+        ...(isCheckinPursuit(p) && allowed.includes('done') ? [{ value: 'done', label: '结束打卡计划' }] : []),
+        ...(allowed.includes('reopen') ? [{ value: 'reopen', label: '撤回' }] : []),
+        ...(allowed.includes('archive') ? [{ value: 'archive', label: '归档' }] : []),
         ...(p.status === 'archived' ? [{ value: 'delete', label: '删除' }] : []),
       ];
       if (!items.length) return;
@@ -2011,6 +2179,9 @@ function onEditorClick(ev: Event) {
       });
       return;
     }
+    case 'follow-checkin':
+      void runFollowup(p.id, 'checkin');
+      return;
     case 'follow-later': askLater(p.id); return;
     case 'follow-smaller':
     case 'follow-archive':

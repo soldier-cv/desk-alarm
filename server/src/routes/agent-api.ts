@@ -9,7 +9,7 @@ import type {
   CreatePursuitRequest, FocusResult, FollowupAction, FollowupRequest,
   Pursuit, PursuitStatus, UpdatePursuitRequest,
 } from '../../../shared/types.js';
-import { FOLLOWUP_ACTIONS } from '../../../shared/types.js';
+import { FOLLOWUP_ACTIONS, validRecurrenceRule } from '../../../shared/types.js';
 import { requireAgent } from '../auth.js';
 import { buildFocus, decompose, followUp } from '../drive.js';
 import {
@@ -101,6 +101,9 @@ export async function agentApiRoutes(app: FastifyInstance) {
     if (body.startLead !== undefined && !['due', 'd1', 'd3', 'd7', 'now'].includes(body.startLead)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'startLead 取值不合法' });
     }
+    if (!validRecurrenceRule(body.recurrence)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'recurrence 重复规则不合法' });
+    }
     if (needsReason(body) && !(body.reason ?? '').trim()) {
       return reply.code(400).send({
         error: 'REASON_REQUIRED',
@@ -123,6 +126,9 @@ export async function agentApiRoutes(app: FastifyInstance) {
     }
     if (body.startLead !== undefined && !['due', 'd1', 'd3', 'd7', 'now'].includes(body.startLead)) {
       return reply.code(400).send({ error: 'BAD_REQUEST', message: 'startLead 取值不合法' });
+    }
+    if ('recurrence' in body && !validRecurrenceRule(body.recurrence)) {
+      return reply.code(400).send({ error: 'BAD_REQUEST', message: 'recurrence 重复规则不合法' });
     }
     try {
       const pursuit = await updatePursuit(id, userId, body);

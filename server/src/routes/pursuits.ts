@@ -3,7 +3,8 @@ import type {
   AddStepRequest, CreatePursuitRequest, FollowupRequest, Pursuit, PursuitStatus,
   Settings, UpdatePursuitRequest, UpdateStepRequest,
 } from '../../../shared/types.js';
-import { FOLLOWUP_ACTIONS } from '../../../shared/types.js';
+import { FOLLOWUP_ACTIONS, validRecurrenceRule } from '../../../shared/types.js';
+import { syncRemoteHolidays } from '../../../shared/holiday-sync.js';
 import { requireHuman } from '../auth.js';
 import { hub } from '../hub.js';
 import { log } from '../log.js';
@@ -11,7 +12,8 @@ import { one } from '../db.js';
 import { buildFocus, followUp } from '../drive.js';
 import { listMissed } from '../repo/nudges.js';
 import {
-  clonePursuit, createPursuit, deletePursuit, getPursuit, listPursuits, updatePursuit,
+  clonePursuit, createPursuit, deletePursuit, getPursuit, listPursuits,
+  realignPursuitsForCalendar, updatePursuit,
 } from '../repo/pursuits.js';
 import { addStep, deleteStep, updateStep } from '../repo/steps.js';
 import { getSettings, saveSettings } from '../repo/settings.js';
@@ -19,7 +21,6 @@ import { getSettings, saveSettings } from '../repo/settings.js';
 const KINDS = ['text', 'link', 'path', 'image', 'audio'] as const;
 const STATUSES = ['inbox', 'active', 'paused', 'done', 'archived'] as const;
 const STEP_STATES = ['todo', 'doing', 'done'] as const;
-const FREQS = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'] as const;
 const START_LEADS = ['due', 'd1', 'd3', 'd7', 'now'] as const;
 
 function oneOf<T extends string>(allowed: readonly T[], v: unknown): v is T {
@@ -27,28 +28,7 @@ function oneOf<T extends string>(allowed: readonly T[], v: unknown): v is T {
 }
 
 function validRecurrence(v: unknown): boolean {
-  if (v === null || v === undefined) return true;
-  if (typeof v !== 'object' || Array.isArray(v)) return false;
-  const r = v as {
-    freq?: unknown; byWeekday?: unknown; byMonthday?: unknown; byMonth?: unknown;
-  };
-  if (!oneOf(FREQS, r.freq)) return false;
-  if (r.byWeekday !== undefined && r.freq !== 'weekly') return false;
-  if (r.byMonthday !== undefined && !['monthly', 'quarterly', 'yearly'].includes(r.freq)) return false;
-  if (r.byMonth !== undefined && r.freq !== 'yearly') return false;
-  if (r.byWeekday !== undefined && (
-    !Array.isArray(r.byWeekday) || r.byWeekday.length > 7 ||
-    !r.byWeekday.every((n) => Number.isInteger(n) && n >= 0 && n <= 6)
-  )) return false;
-  const byMonthday = r.byMonthday;
-  if (byMonthday !== undefined && (
-    typeof byMonthday !== 'number' || !Number.isInteger(byMonthday) || byMonthday < 1 || byMonthday > 31
-  )) return false;
-  const byMonth = r.byMonth;
-  if (byMonth !== undefined && (
-    typeof byMonth !== 'number' || !Number.isInteger(byMonth) || byMonth < 1 || byMonth > 12
-  )) return false;
-  return true;
+  return validRecurrenceRule(v);
 }
 
 function isVersionConflict(err: unknown): err is Error & { current?: Pursuit } {
@@ -278,9 +258,36 @@ export async function pursuitRoutes(app: FastifyInstance) {
 
   app.patch('/settings', async (req) => {
     const userId = uid(req);
-    const settings = await saveSettings(userId, (req.body ?? {}) as Partial<Settings>);
+    const body = (req.body ?? {}) as Partial<Settings>;
+    const settings = await saveSettings(userId, body);
     hub.broadcastToUser(userId, { t: 'settings.changed', settings });
+    if (body.calendar) {
+      const moved = await realignPursuitsForCalendar(userId, settings.calendar);
+      for (const pursuit of moved) hub.broadcastToUser(userId, { t: 'pursuit.updated', pursuit });
+    }
     return { settings };
+  });
+
+  app.post('/calendar/sync', async (req) => {
+    const userId = uid(req);
+    const body = (req.body ?? {}) as { remoteUrl?: string; years?: number[] };
+    const cur = await getSettings(userId);
+    const remoteUrl = body.remoteUrl !== undefined ? body.remoteUrl : cur.calendar?.remoteUrl;
+    const res = await syncRemoteHolidays({ remoteUrl, years: body.years });
+    if (!res.ok || !res.dataset) {
+      return { ok: false, message: res.error ?? '更新节假日失败', settings: cur };
+    }
+    const settings = await saveSettings(userId, {
+      calendar: {
+        ...(cur.calendar!),
+        ...(body.remoteUrl !== undefined ? { remoteUrl: body.remoteUrl } : {}),
+        holidayCache: res.dataset,
+      },
+    });
+    hub.broadcastToUser(userId, { t: 'settings.changed', settings });
+    const moved = await realignPursuitsForCalendar(userId, settings.calendar);
+    for (const pursuit of moved) hub.broadcastToUser(userId, { t: 'pursuit.updated', pursuit });
+    return { ok: true, settings, years: res.dataset.years, sourceUsed: res.sourceUsed };
   });
 
   app.get('/missed', async (req, reply) => {

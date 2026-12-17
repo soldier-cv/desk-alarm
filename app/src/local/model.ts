@@ -5,6 +5,8 @@ import {
   actionsFor,
   defaultDueMs,
   importanceForStrength,
+  isCheckinPursuit,
+  isCheckinRule,
   levelForStrength,
   startAtOf,
   strengthOfImportance,
@@ -16,8 +18,13 @@ import {
   type MyStats,
   type UpdatePursuitRequest,
   type UpdateStepRequest,
+  type WorkCalendarConfig,
 } from '../../../shared/types';
-import { byDue, focusReason, followupDue, mondayOf, suggestNextStep } from '../../../shared/policy';
+import { defaultWorkCalendar, normalizeWorkCalendar } from '../../../shared/calendar';
+import {
+  byDue, focusReason, followupDue, initialIntervalDue, mondayOf,
+  nextCheckinState, nextIntervalAfterCheckin, realignDueForCalendar, suggestNextStep,
+} from '../../../shared/policy';
 
 const id = z.uuid();
 const time = z.int().min(0).max(8640000000000000);
@@ -30,7 +37,10 @@ const settings = z.object({
   quietEndMin: minute,
   focusAtMin: minute,
   sound: z.enum(['system', 'custom', 'none']),
+  calendar: z.custom<WorkCalendarConfig>((v) => v === undefined || (typeof v === 'object' && v !== null)).optional(),
 });
+const timeWindow = z.object({ startMin: minute, endMin: z.int().min(1).max(1440) });
+const checkinStateSchema = z.object({ day: z.string(), count: z.int().nonnegative(), lastAt: time.nullable() });
 const item = z.object({
   id,
   userId: z.literal('local'),
@@ -51,12 +61,18 @@ const item = z.object({
   startLead: z.enum(['now', 'due', 'd1', 'd3', 'd7']),
   recurrence: z
     .object({
-      freq: z.enum(['daily', 'weekly', 'monthly', 'quarterly', 'yearly']),
+      freq: z.enum(['daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'interval']),
       byWeekday: z.array(z.int().min(0).max(6)).optional(),
       byMonthday: z.int().min(1).max(31).optional(),
       byMonth: z.int().min(1).max(12).optional(),
+      dayFilter: z.enum(['all', 'workday', 'offday']).optional(),
+      intervalMin: z.int().min(5).max(720).optional(),
+      windows: z.array(timeWindow).min(1).max(3).optional(),
+      startMode: z.enum(['auto', 'manual']).optional(),
+      dailyGoal: z.int().min(1).max(50).optional(),
     })
     .nullable(),
+  checkinState: checkinStateSchema.nullable().optional(),
   context: z
     .object({
       timeWindow: z.object({ startMin: minute, endMin: minute }).optional(),
@@ -89,7 +105,7 @@ const follow = z.object({
   userId: z.literal('local'),
   at: time,
   level: z.literal([2, 4]),
-  action: z.enum(['archive', 'done', 'later', 'smaller', 'reopen']),
+  action: z.enum(['archive', 'done', 'later', 'smaller', 'reopen', 'checkin']),
   note: nullable,
 });
 const schema = z.object({
@@ -106,7 +122,10 @@ export function empty(): State {
   return {
     revision: 0,
     meta: {
-      settings: { archiveAfterDays: 30, quietStartMin: 1410, quietEndMin: 420, focusAtMin: 480, sound: 'system' },
+      settings: {
+        archiveAfterDays: 30, quietStartMin: 1410, quietEndMin: 420,
+        focusAtMin: 480, sound: 'system', calendar: defaultWorkCalendar(),
+      },
       week: null,
       digest: null,
     },
@@ -158,6 +177,11 @@ function makeStep(pursuitId: string, value: string, position: number, now: numbe
 }
 export function create(s: State, b: CreatePursuitRequest, now: number, clone = false) {
   const strength = b.strength ?? strengthOfImportance(b.importance ?? 1);
+  let dueAt: number | null;
+  if (clone) dueAt = null;
+  else if (b.dueAt !== undefined) dueAt = timestamp(b.dueAt);
+  else if (isCheckinRule(b.recurrence)) dueAt = initialIntervalDue(b.recurrence!, now, s.meta.settings.calendar);
+  else dueAt = defaultDueMs(strength, now);
   const p = item.parse({
     id: crypto.randomUUID(),
     userId: 'local',
@@ -168,9 +192,10 @@ export function create(s: State, b: CreatePursuitRequest, now: number, clone = f
     path: b.path ?? null,
     project: b.project?.trim() || null,
     strength,
-    dueAt: clone ? null : (timestamp(b.dueAt) ?? defaultDueMs(strength, now)),
+    dueAt,
     startLead: clone ? 'due' : (b.startLead ?? 'due'),
     recurrence: b.recurrence ?? null,
+    checkinState: null,
     context: b.context ?? null,
     commitment: b.commitment ?? null,
     status: clone ? 'active' : (b.status ?? 'active'),
@@ -194,7 +219,7 @@ function acknowledge(s: State, id: string) {
   for (const n of s.nudges) if (n.pursuitId === id) n.pending = false;
 }
 export function followUp(s: State, p: Row, b: FollowupRequest, now: number) {
-  if (!actionsFor(p.status).includes(b.action)) throw new Error('当前状态不允许这个操作');
+  if (!actionsFor(p.status, p.recurrence).includes(b.action)) throw new Error('当前状态不允许这个操作');
   if (b.action === 'done') {
     p.status = 'done';
     p.completedAt = now;
@@ -204,8 +229,13 @@ export function followUp(s: State, p: Row, b: FollowupRequest, now: number) {
     p.status = 'active';
     p.completedAt = null;
   }
+  if (b.action === 'checkin') {
+    const nextState = nextCheckinState(p.checkinState, now);
+    p.checkinState = nextState;
+    p.dueAt = nextIntervalAfterCheckin(p.recurrence!, now, nextState.count, s.meta.settings.calendar);
+  }
   if (b.action === 'later') {
-    const next = followupDue(expand(s, p, now), p.strength, now, timestamp(b.to) ?? NaN);
+    const next = followupDue(expand(s, p, now), p.strength, now, timestamp(b.to) ?? NaN, s.meta.settings.calendar);
     if (startAtOf(p) <= now) p.startLead = 'now';
     changeDue(p, time.parse(next), now, b.note ?? undefined);
   }
@@ -249,8 +279,34 @@ export class Conflict extends Error {
   }
 }
 export function mutate(s: State, path: string, method: string, body: unknown, now: number) {
-  if (path === '/settings' && method === 'PATCH')
-    return { settings: (s.meta.settings = settings.parse({ ...s.meta.settings, ...(body as object) })) };
+  if (path === '/settings' && method === 'PATCH') {
+    const patch = (body ?? {}) as Record<string, unknown>;
+    const merged: Record<string, unknown> = { ...s.meta.settings, ...patch };
+    if (patch.calendar && typeof patch.calendar === 'object') {
+      const prev = s.meta.settings.calendar ?? defaultWorkCalendar();
+      const incoming = patch.calendar as Partial<WorkCalendarConfig>;
+      merged.calendar = normalizeWorkCalendar({
+        ...prev,
+        ...incoming,
+        overrides: incoming.overrides !== undefined ? incoming.overrides : prev.overrides,
+        holidayCache: incoming.holidayCache !== undefined ? incoming.holidayCache : prev.holidayCache,
+      });
+    } else {
+      merged.calendar = normalizeWorkCalendar(s.meta.settings.calendar);
+    }
+    s.meta.settings = settings.parse(merged);
+    if (patch.calendar) {
+      for (const p of s.pursuits) {
+        const nextDue = realignDueForCalendar(p, now, s.meta.settings.calendar);
+        if (nextDue !== undefined && nextDue !== p.dueAt) {
+          p.dueAt = nextDue;
+          acknowledge(s, p.id);
+          touch(p, now);
+        }
+      }
+    }
+    return { settings: s.meta.settings };
+  }
   if (path === '/pursuits' && method === 'POST')
     return { pursuit: expand(s, create(s, body as CreatePursuitRequest, now), now) };
   const [, resource, key, op] = path.split('/');
@@ -303,6 +359,9 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
     if ('note' in patch) patch.note = typeof patch.note === 'string' ? patch.note.trim() || null : null;
     if ('project' in patch) patch.project = typeof patch.project === 'string' ? patch.project.trim() || null : null;
     if ('dueAt' in patch) patch.dueAt = timestamp(patch.dueAt as number | string | null | undefined);
+    else if ('recurrence' in patch && isCheckinRule(patch.recurrence as Pursuit['recurrence'])) {
+      patch.dueAt = initialIntervalDue(patch.recurrence as NonNullable<Pursuit['recurrence']>, now, s.meta.settings.calendar);
+    }
     if (!('strength' in patch) && 'importance' in patch) {
       patch.strength = strengthOfImportance(patch.importance as Importance);
     }
@@ -334,7 +393,9 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
   return { pursuit: expand(s, p, now) };
 }
 export function query(s: State, path: string, now: number) {
-  if (path === '/settings') return { settings: s.meta.settings };
+  if (path === '/settings') {
+    return { settings: { ...s.meta.settings, calendar: normalizeWorkCalendar(s.meta.settings.calendar) } };
+  }
   if (path === '/devices') return { devices: [] };
   if (path.endsWith('/followups'))
     return {
@@ -343,12 +404,12 @@ export function query(s: State, path: string, now: number) {
   const pursuits = s.pursuits.map((p) => expand(s, p, now)).sort(byDue);
   if (path === '/pursuits') return { pursuits };
   const items = pursuits
-    .filter((p) => p.status === 'active')
+    .filter((p) => p.status === 'active' && !isCheckinPursuit(p))
     .slice(0, 5)
     .map((p) => ({ pursuit: p, reason: focusReason(p), suggestedNextStep: suggestNextStep(p) }));
   if (path === '/focus') return { serverTs: now, items };
   if (path !== '/stats/me') throw new Error('本地模式无此功能');
-  const completed = pursuits.filter((p) => completedBy(p, now));
+  const completed = pursuits.filter((p) => !isCheckinPursuit(p)).filter((p) => completedBy(p, now));
   const weekStart = mondayOf(now);
   const days = Array.from({ length: 60 }, (_, i) => {
     const d = new Date(now);

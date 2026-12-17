@@ -1,11 +1,13 @@
-import { levelForStrength, type OverduePursuit, type ServerMessage, type Settings } from '../../../shared/types';
+import { isCheckinRule, levelForStrength, type OverduePursuit, type ServerMessage, type Settings } from '../../../shared/types';
 import {
   channelFor,
+  checkinCountToday,
   expired,
   inQuietHours,
   mondayOf,
   nextScheduledDue,
   nudgeFor,
+  rolloverIntervalDueIfExpired,
   weeklyPlan,
   WEAK_DIGEST_INTERVAL_MS as bucketMs,
 } from '../../../shared/policy';
@@ -32,9 +34,25 @@ export function tick(s: State, now: number, resume = false) {
   const seen = new Set(s.nudges.map((x) => x.id));
   let changed = false;
   for (const p of s.pursuits) {
+    const checkin = isCheckinRule(p.recurrence);
     const due = p.dueAt;
-    if (p.status !== 'active' || due === null || due > now || !allowed(p, now)) continue;
-    if (expired(due, now, settings)) {
+    if (p.status !== 'active' || due === null || due > now) continue;
+    if (checkin) {
+      const rolled = rolloverIntervalDueIfExpired(
+        p.recurrence!, due, now, checkinCountToday(p, now), settings.calendar,
+      );
+      if (rolled !== undefined) {
+        for (const n of s.nudges) if (n.pursuitId === p.id) n.pending = false;
+        p.dueAt = rolled;
+        p.updatedAt = p.lastActivityAt = now;
+        p.version++;
+        changed = true;
+        messages.push({ t: 'pursuit.updated', pursuit: expand(s, p, now) });
+        continue;
+      }
+    }
+    if (!allowed(p, now)) continue;
+    if (!checkin && expired(due, now, settings)) {
       followUp(
         s,
         p,
@@ -47,7 +65,7 @@ export function tick(s: State, now: number, resume = false) {
     }
     if (quiet) continue;
     const id = key(p, due, now);
-    const aggregate = p.strength === 'weak' && now - due >= bucketMs;
+    const aggregate = !checkin && p.strength === 'weak' && now - due >= bucketMs;
     if (aggregate) digest.push({ text: p.text, dueAt: due });
     if (seen.has(id) && !resume) continue;
     const level = levelForStrength(p.strength),
@@ -66,8 +84,8 @@ export function tick(s: State, now: number, resume = false) {
     if (!seen.has(id)) {
       s.nudges.push({ id, pursuitId: p.id, at: now, pending: true });
       changed = true;
-      if (p.recurrence) {
-        p.dueAt = nextScheduledDue(due, p.recurrence, now);
+      if (p.recurrence && !checkin) {
+        p.dueAt = nextScheduledDue(due, p.recurrence, now, settings.calendar);
         p.originalDue = p.dueAt;
         p.cycleStart = p.dueChanges?.length ?? 0;
         delete p.progressedAt;
@@ -155,18 +173,23 @@ export function alarmPlan(s: State, now: number) {
   }
   for (const p of s.pursuits) {
     if (p.status !== 'active' || p.dueAt === null) continue;
+    const checkin = isCheckinRule(p.recurrence);
+    if (checkin && rolloverIntervalDueIfExpired(p.recurrence!, p.dueAt, now, checkinCountToday(p, now), settings.calendar) !== undefined) {
+      continue;
+    }
     let due = p.dueAt;
     const times: number[] = [];
     const limit = Math.max(due, now) + 366 * 86400000;
     for (let i = 0; i < 367 && due <= limit; i++) {
       const at = nextAllowed(p, Math.max(now, due), settings);
-      if (!Number.isFinite(at) || expired(due, at, settings)) break;
+      if (!Number.isFinite(at) || (!checkin && expired(due, at, settings))) break;
       const strong = p.strength === 'strong';
       const id = key(p, due, at);
       if (!seen.has(id) && (strong || at - due < bucketMs)) times.push(at);
+      if (checkin) break;
       if (p.recurrence) {
         if (!strong && at - due >= bucketMs) addDigest(at);
-        due = nextScheduledDue(due, p.recurrence, at) ?? Infinity;
+        due = nextScheduledDue(due, p.recurrence, at, settings.calendar) ?? Infinity;
         continue;
       }
       if (strong) {

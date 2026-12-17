@@ -21,8 +21,8 @@ export function delayTag(p: Pursuit) {
 export function stepButton(p: Pursuit) {
   const next = p.steps.find(x => x.state !== 'done');
   if (!next || p.status !== 'active') return '';
-  return `<button class="btn sm tonal next-action" data-next="${esc(next.id)}" data-id="${esc(p.id)}"
-    title="完成这一步 · ${esc(next.text)}" aria-label="完成这一步 · ${esc(next.text)}">${ICO.check(14)}<span>${esc(next.text)}</span></button>`;
+  return `<button type="button" class="btn sm tonal next-action" data-next="${esc(next.id)}" data-id="${esc(p.id)}"
+    title="点击完成这一步：${esc(next.text)}" aria-label="完成下一步：${esc(next.text)}">${ICO.check(13)}<span class="next-lbl">下一步：${esc(next.text)}</span></button>`;
 }
 
 export function deadlineHistory(p: Pursuit) {

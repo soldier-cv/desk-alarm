@@ -7,17 +7,25 @@ import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 import { invoke } from '@tauri-apps/api/core';
 import { initUpdater, openAbout } from '../about';
 import {
-  ApiError, Realtime, api, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
-  hhmm, inQuietHours, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized, parseInput, probeServer, saveConfig,
+  ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
+  hhmm, inQuietHours, isCheckinPursuit, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized,
+  parseInput, probeServer, saveConfig,
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
   advanceStrip, advanceDueLabel,
-  FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
-  type ClientPlatform, type Followup, type FollowupAction, type MyStats,
+  DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
+  type ClientPlatform, type DayFilter, type Followup, type FollowupAction, type MyStats,
   type Pursuit, type PursuitStatus, type ReminderStrength,
   type ServerMessage, type Settings, type StartLead, type StepEdit,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
-import { buildRecurrence, completionLabel, fieldsFor, ruleFields, type Freq } from './recurrence-form';
+import {
+  ALLDAY_WINDOWS_TEXT, WORKDAY_WINDOWS_TEXT, buildRecurrence, completionLabel, fieldsFor,
+  ruleFields, type Freq, type RuleFields,
+} from './recurrence-form';
+import {
+  checkinSummary, friendlyScheduleError, mountWorkCalendar,
+  openCreateCheckinDialog, openWorkCalendarDialog,
+} from './calendar-panel';
 import { FollowupController } from '../alarm';
 import { canTakeOver, NativeTakeover, type TakeoverTicket } from './native-takeover';
 import { ICO } from '../icons';
@@ -381,14 +389,17 @@ function entryHtml(p: Pursuit): string {
   const done = p.steps.filter((s) => s.state === 'done').length;
   const isDone = p.status === 'done';
   const isArchived = p.status === 'archived';
-  const actions = rowActions(p.status);
+  const checkin = isCheckinPursuit(p);
+  const actions = rowActions(p.status, p.recurrence);
+  const ci = checkin ? checkinSummary(p) : null;
 
   return `
   <article class="entry u-${u}${isDone ? ' done' : ''}" data-open="${esc(p.id)}">
     <div class="entry-top">
       ${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
-      <span>${esc(dueLabel(p))} · ${esc(staleLabel(p))}</span>
+      <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
       ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
+      ${checkin ? '<span class="m-pchip">间隔打卡</span>' : ''}
       ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}
       ${total ? `<span class="step-pill">${done}/${total}</span>` : ''}
     </div>
@@ -396,10 +407,10 @@ function entryHtml(p: Pursuit): string {
       ${delayTag(p)} ${stepButton(p)}
     ${total ? `<div class="prog"><i style="width:${Math.round((done / total) * 100)}%"></i></div>` : ''}
     <div class="acts${p.recurrence && actions.includes('done') ? ' recurring' : ''}">
-      ${actions.map((a) => `<button type="button" class="btn ${a === 'done' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+      ${actions.map((a) => `<button type="button" class="btn ${a === 'done' || a === 'checkin' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : (a === 'checkin' && ci ? ci.btnLabel : FOLLOWUP_ACTION_LABEL[a])}</button>`).join('')}
       ${!isDone && !isArchived ? `
         <button type="button" class="btn ghost" data-follow="later" data-id="${esc(p.id)}">延期</button>
-        <button type="button" class="btn ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>` : ''}
+        ${checkin ? '' : `<button type="button" class="btn ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`}` : ''}
       ${isArchived ? `<button type="button" class="btn danger" data-del="${esc(p.id)}">删除</button>` : ''}
     </div>
   </article>`;
@@ -468,6 +479,33 @@ function todayBridgeMobile(): string {
   </div>`;
 }
 
+function checkinStripMobile(): string {
+  const now = serverNow();
+  const items = checkinStrip(allPursuits, now);
+  if (!items.length) {
+    return `<div class="m-checkin-bar empty">
+      <span>日常打卡（喝水 / 护眼）</span>
+      <button type="button" class="btn sm ghost" data-new-checkin="1">+ 新建打卡</button>
+    </div>`;
+  }
+  return `<div class="m-checkin-bar">
+    <div class="m-checkin-head">
+      <span>日常打卡（${items.length}）</span>
+      <button type="button" class="btn sm ghost" data-new-checkin="1">+ 新建打卡</button>
+    </div>
+    ${items.map((p) => {
+      const ci = checkinSummary(p, now);
+      return `<div class="m-checkin-row${ci.dueNow ? ' due' : ''}" data-open="${esc(p.id)}">
+        <div class="m-ck-main">
+          <div class="m-ck-title">${esc(p.text)} <span class="mono m-ck-prog">${esc(ci.progressText)}</span></div>
+          <div class="m-ck-sub mono">${esc(ci.nextText)}</div>
+        </div>
+        <button type="button" class="btn sm ${ci.dueNow ? 'solid' : 'tonal'}" data-follow="checkin" data-id="${esc(p.id)}">${esc(ci.btnLabel)}</button>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
 function stripHtmlMobile(): string {
   const now = serverNow();
   const strip = advanceStrip(allPursuits, now);
@@ -492,17 +530,35 @@ function todayTailMobile(): string {
   </div>`;
 }
 
+function bindNewCheckin(box: HTMLElement) {
+  box.querySelectorAll<HTMLElement>('[data-new-checkin]').forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      openCreateCheckinDialog({
+        mobile: true,
+        onCreated: async (pursuit) => {
+          toast(`已创建打卡「${pursuit.text}」`);
+          await refresh();
+          openDetail(pursuit.id);
+        },
+      });
+    };
+  });
+}
+
 function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   const box = document.getElementById(kind === 'today' ? 'today-scroll' : kind === 'plan' ? 'plan-scroll' : 'todo-scroll');
   if (!box) return;
+  const checkins = kind === 'today' ? checkinStripMobile() : '';
   if (!pursuits.length) {
     const emptyText = {
       today: '今日无到期事项', plan: '暂无计划', done: '暂无已完成事项', archived: '暂无归档', todo: '暂无待办',
     }[kind];
     const bridge = kind === 'today' ? todayBridgeMobile() : '';
     const strip = kind === 'today' ? stripHtmlMobile() : '';
-    box.innerHTML = `<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText}</b></div>${bridge}${strip}`;
+    box.innerHTML = `${checkins}<div class="empty"><div class="empty-ico">${ICO.today(24)}</div><b>${emptyText}</b></div>${bridge}${strip}`;
     bindFollowButtons(box);
+    bindNewCheckin(box);
     box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
       el.onclick = () => openDetail(el.dataset.open!);
     });
@@ -512,11 +568,12 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   const tail = kind === 'today' ? todayTailMobile() : '';
   const strip = kind === 'today' ? stripHtmlMobile() : '';
   const groups = groupMobile(pursuits, kind);
-  box.innerHTML = `${cards}${groups.map((g) => `
+  box.innerHTML = `${checkins}${cards}${groups.map((g) => `
     ${g.title ? `<div class="m-group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="line"></span></div>` : ''}
     ${g.items.map(entryHtml).join('')}`).join('')}${strip}${tail}`;
 
   bindFollowButtons(box);
+  bindNewCheckin(box);
   box.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
     el.onclick = () => openDetail(el.dataset.open!);
   });
@@ -683,6 +740,41 @@ function selectedWeekdays(raw: string): Set<number> {
   return set;
 }
 
+function mobileRuleFieldsHtml(freq: Freq, rf: RuleFields, ro: string): string {
+  const shown = fieldsFor(freq);
+  if (!shown.length) return '';
+  const days = selectedWeekdays(rf.byWeekday);
+  return `
+    ${shown.includes('interval') ? `
+      <div class="set-field" style="margin-top:8px"><label>间隔（分钟）</label><input class="input" id="rule-interval-min" type="number" min="5" max="720" value="${esc(rf.intervalMin)}"${ro}></div>
+      <div class="set-field"><label>每日目标</label><input class="input" id="rule-daily-goal" type="number" min="1" max="50" value="${esc(rf.dailyGoal)}" placeholder="不限"${ro}></div>
+      <div class="set-field"><label>提醒时段</label>
+        <input class="input mono" id="rule-windows" value="${esc(rf.windows)}" placeholder="${WORKDAY_WINDOWS_TEXT}"${ro}>
+        ${ro ? '' : `<div class="rule-presets"><button type="button" class="btn sm ghost" data-m-win-preset="${WORKDAY_WINDOWS_TEXT}">工作时段</button><button type="button" class="btn sm ghost" data-m-win-preset="${ALLDAY_WINDOWS_TEXT}">全天</button></div>`}
+      </div>
+      <div class="set-field"><label>开始方式</label>
+        <select id="rule-start-mode" class="m-select"${ro}>
+          <option value="auto" ${rf.startMode === 'auto' ? 'selected' : ''}>到点自动开始</option>
+          <option value="manual" ${rf.startMode === 'manual' ? 'selected' : ''}>手动签到后开始</option>
+        </select>
+      </div>` : ''}
+    ${shown.includes('weekday') ? `
+      <div class="wd-chips" id="m-wd-chips">
+        ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${days.has(i) ? ' on' : ''}" data-wd="${i}"${ro}>周${w}</button>`).join('')}
+      </div>
+      <input type="hidden" id="rule-byday" value="${esc(rf.byWeekday)}">` : ''}
+    ${shown.includes('month') ? `<input class="input" id="rule-bymonth" type="number" min="1" max="12" value="${esc(rf.byMonth)}" placeholder="月份 1-12" style="margin-top:8px"${ro}>` : ''}
+    ${shown.includes('monthday') ? `<input class="input" id="rule-bymonthday" type="number" min="1" max="31" value="${esc(rf.byMonthday)}" placeholder="几号 (1-31)" style="margin-top:8px"${ro}>` : ''}
+    ${shown.includes('dayFilter') ? `
+      <div class="set-field" style="margin-top:8px">
+        <div class="ck-fld-head"><label>生效日期</label><button type="button" class="link-btn" data-m-open-cal="1">设置日历</button></div>
+        <select id="rule-day-filter" class="m-select"${ro}>
+          ${(['all', 'workday', 'offday'] as DayFilter[]).map((df) =>
+            `<option value="${df}" ${rf.dayFilter === df ? 'selected' : ''}>${DAY_FILTER_LABEL[df]}</option>`).join('')}
+        </select>
+      </div>` : ''}`;
+}
+
 function renderDetail() {
   const host = document.getElementById('v-detail');
   const p = findPursuit(selectedId);
@@ -774,13 +866,7 @@ function renderDetail() {
             `<option value="${f}" ${freq === f ? 'selected' : ''}>${FREQ_LABEL[f]}</option>`).join('')}
         </select>
         <div id="m-rule-extra" class="${locked ? 'ed-locked-block' : ''}">
-          ${fieldsFor(freq).includes('weekday') ? `
-            <div class="wd-chips" id="m-wd-chips">
-              ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${pickedDays.has(i) ? ' on' : ''}" data-wd="${i}"${ro}>周${w}</button>`).join('')}
-            </div>
-            <input type="hidden" id="rule-byday" value="${esc(rf.byWeekday)}">` : ''}
-          ${fieldsFor(freq).includes('month') ? `<input class="input" id="rule-bymonth" type="number" min="1" max="12" value="${esc(rf.byMonth)}" placeholder="月份 1-12" style="margin-top:8px"${ro}>` : ''}
-          ${fieldsFor(freq).includes('monthday') ? `<input class="input" id="rule-bymonthday" type="number" min="1" max="31" value="${esc(rf.byMonthday)}" placeholder="几号 (1-31)" style="margin-top:8px"${ro}>` : ''}
+          ${mobileRuleFieldsHtml(freq, rf, ro)}
         </div>
         ${locked ? '' : '<button type="button" class="btn tonal block" id="save-rule" style="margin-top:10px">保存重复规则</button>'}
       </div>
@@ -794,13 +880,15 @@ function renderDetail() {
       </div>
 
       <div class="set-group detail-acts">
-        ${actionsFor(p.status).includes('done')
-          ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}${completionLabel(p.recurrence)}</button>`
-          : ''}
+        ${actionsFor(p.status, p.recurrence).includes('checkin')
+          ? `<button type="button" class="btn solid block" data-follow="checkin" data-id="${esc(p.id)}">${ICO.check(17)}签到 · 开始下一轮</button>`
+          : actionsFor(p.status, p.recurrence).includes('done')
+            ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}${completionLabel(p.recurrence)}</button>`
+            : ''}
         <div class="detail-acts-grid">
-          ${(['later', 'smaller', 'reopen', 'archive'] as FollowupAction[])
-            .filter((a) => actionsFor(p.status).includes(a))
-            .map((a) => `<button type="button" class="btn ${a === 'archive' ? 'danger' : 'tonal'}" data-follow="${a}" data-id="${esc(p.id)}">${FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+          ${(['later', 'smaller', 'reopen', 'done', 'archive'] as FollowupAction[])
+            .filter((a) => actionsFor(p.status, p.recurrence).includes(a) && !(a === 'done' && !isCheckinPursuit(p)))
+            .map((a) => `<button type="button" class="btn ${a === 'archive' ? 'danger' : 'tonal'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
           ${p.status === 'archived' ? `<button type="button" class="btn danger" data-del="${esc(p.id)}">永久删除</button>` : ''}
         </div>
       </div>
@@ -879,7 +967,7 @@ function renderDetail() {
     b.onclick = () => void patchPursuit(p, { strength: b.dataset.strength });
   });
 
-  const bindWeekdayChips = () => {
+  const bindRuleWidgets = () => {
     host.querySelector('#m-wd-chips')?.addEventListener('click', (ev) => {
       const chip = (ev.target as HTMLElement).closest<HTMLElement>('[data-wd]');
       if (!chip) return;
@@ -889,34 +977,49 @@ function renderDetail() {
       const hidden = host.querySelector<HTMLInputElement>('#rule-byday');
       if (hidden) hidden.value = days;
     });
+    host.querySelectorAll<HTMLElement>('[data-m-open-cal]').forEach((b) => {
+      b.onclick = () => {
+        openWorkCalendarDialog({ mobile: true, onSaved: () => { void refresh(); renderDetail(); } });
+      };
+    });
+    host.querySelectorAll<HTMLElement>('[data-m-win-preset]').forEach((b) => {
+      b.onclick = () => {
+        const input = host.querySelector<HTMLInputElement>('#rule-windows');
+        if (input) input.value = b.dataset.mWinPreset!;
+      };
+    });
   };
-  bindWeekdayChips();
+  bindRuleWidgets();
 
   const freqSel = host.querySelector<HTMLSelectElement>('#rule-freq')!;
   freqSel.addEventListener('change', () => {
     const f = freqSel.value as Freq;
     const extra = host.querySelector<HTMLElement>('#m-rule-extra')!;
-    const current = {
+    const current: RuleFields = {
       byWeekday: host.querySelector<HTMLInputElement>('#rule-byday')?.value ?? rf.byWeekday,
       byMonthday: host.querySelector<HTMLInputElement>('#rule-bymonthday')?.value ?? rf.byMonthday,
       byMonth: host.querySelector<HTMLInputElement>('#rule-bymonth')?.value ?? rf.byMonth,
+      dayFilter: (host.querySelector<HTMLSelectElement>('#rule-day-filter')?.value ?? rf.dayFilter) as DayFilter,
+      intervalMin: host.querySelector<HTMLInputElement>('#rule-interval-min')?.value ?? rf.intervalMin,
+      windows: host.querySelector<HTMLInputElement>('#rule-windows')?.value ?? rf.windows,
+      startMode: ((host.querySelector<HTMLSelectElement>('#rule-start-mode')?.value ?? rf.startMode) === 'manual' ? 'manual' : 'auto'),
+      dailyGoal: host.querySelector<HTMLInputElement>('#rule-daily-goal')?.value ?? rf.dailyGoal,
     };
-    const days = selectedWeekdays(current.byWeekday);
-    extra.innerHTML = `
-      ${fieldsFor(f).includes('weekday') ? `
-        <div class="wd-chips" id="m-wd-chips">
-          ${WEEKDAYS.map((w, i) => `<button type="button" class="wd-chip${days.has(i) ? ' on' : ''}" data-wd="${i}">周${w}</button>`).join('')}
-        </div>
-        <input type="hidden" id="rule-byday" value="${esc(current.byWeekday)}">` : ''}
-      ${fieldsFor(f).includes('month') ? `<input class="input" id="rule-bymonth" type="number" min="1" max="12" value="${esc(current.byMonth)}" placeholder="月份 1-12" style="margin-top:8px">` : ''}
-      ${fieldsFor(f).includes('monthday') ? `<input class="input" id="rule-bymonthday" type="number" min="1" max="31" value="${esc(current.byMonthday)}" placeholder="几号 (1-31)" style="margin-top:8px">` : ''}`;
-    bindWeekdayChips();
+    extra.innerHTML = mobileRuleFieldsHtml(f, current, ro);
+    bindRuleWidgets();
   });
 
   host.querySelector('#save-rule')?.addEventListener('click', () => {
-    const val = (sel: string) => host.querySelector<HTMLInputElement>(sel)?.value?.trim() ?? '';
-    const fields = {
-      byWeekday: val('#rule-byday'), byMonthday: val('#rule-bymonthday'), byMonth: val('#rule-bymonth'),
+    const val = (sel: string) => host.querySelector<HTMLInputElement | HTMLSelectElement>(sel)?.value?.trim() ?? '';
+    const fields: Partial<RuleFields> = {
+      byWeekday: val('#rule-byday'),
+      byMonthday: val('#rule-bymonthday'),
+      byMonth: val('#rule-bymonth'),
+      dayFilter: (val('#rule-day-filter') || 'all') as DayFilter,
+      intervalMin: val('#rule-interval-min'),
+      windows: val('#rule-windows'),
+      startMode: val('#rule-start-mode') === 'manual' ? 'manual' : 'auto',
+      dailyGoal: val('#rule-daily-goal'),
     };
     void patchPursuit(p, { recurrence: buildRecurrence(freqSel.value as Freq, fields) });
   });
@@ -949,7 +1052,7 @@ async function patchPursuit(p: Pursuit, patch: Record<string, unknown>) {
       if (view === 'detail') renderDetail();
       toast('刚在别的设备上改过，已刷新');
     }
-    else toast(msgOf(e));
+    else toast(friendlyScheduleError(e));
   }
 }
 
@@ -958,7 +1061,7 @@ async function patchPursuit(p: Pursuit, patch: Record<string, unknown>) {
 async function mobileFollowup(id: string, action: FollowupAction, extra: Record<string, unknown> = {}) {
   const p = findPursuit(id) ?? mobileTakeoverQueue.find((x) => x.id === id);
   if (!p) { toast('这条已经不在了'); return; }
-  if (!actionsFor(p.status).includes(action)) {
+  if (!actionsFor(p.status, p.recurrence).includes(action)) {
     toast('当前状态不允许这个操作');
     return;
   }
@@ -976,7 +1079,7 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
   }
   try {
     localHandled.set(id, Date.now());
-    await api.followup(id, {
+    const res = await api.followup(id, {
       action, version: versionOf(p),
       ...(Array.isArray(extra.steps) ? { steps: extra.steps as string[] } : {}),
       ...(Array.isArray(extra.stepEdits) ? { stepEdits: extra.stepEdits as StepEdit[] } : {}),
@@ -986,7 +1089,12 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
     noteFollowup(id, action, levelForStrength(p.strength));
     if (control.current?.id === id) control.acknowledge(action);
     removeMobileTakeover(id);
-    toast(action === 'done' ? '已完成' : action === 'archive' ? '已归档' : '已记下');
+    if (action === 'checkin') {
+      const nextAt = res.pursuit?.dueAt;
+      toast(nextAt ? `已签到 · 下次 ${dayLabel(nextAt)} ${hhmm(nextAt)}` : '已签到 · 今日已收工');
+    } else {
+      toast(action === 'done' ? '已完成' : action === 'archive' ? '已归档' : '已记下');
+    }
     if (view === 'detail') setView(lastTab);
     void refresh();
   } catch (e) {
@@ -1045,11 +1153,17 @@ function showMobileTakeover(p: Pursuit, total: number) {
       ${next ? `<div class="mt-step"><small>下一步</small>${stepButton(p)}</div>` : ''}
     </div>
     <div class="mt-foot">
-      <button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}${completionLabel(p.recurrence, '完成整项')}</button>
-      <div class="mt-foot-row">
-        <button type="button" class="btn tonal" data-follow="smaller" data-id="${esc(p.id)}">${ICO.split(16)}拆小</button>
-        <button type="button" class="btn tonal" data-follow="later" data-id="${esc(p.id)}">${ICO.clock(16)}延期</button>
-      </div>
+      ${isCheckinPursuit(p)
+        ? `<button type="button" class="btn solid block" data-follow="checkin" data-id="${esc(p.id)}">${ICO.check(18)}签到 · 开始下一轮</button>
+           <div class="mt-foot-row">
+             <button type="button" class="btn tonal" data-follow="later" data-id="${esc(p.id)}">${ICO.clock(16)}延期</button>
+             <button type="button" class="btn ghost" data-follow="done" data-id="${esc(p.id)}">结束计划</button>
+           </div>`
+        : `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(18)}${completionLabel(p.recurrence, '完成整项')}</button>
+           <div class="mt-foot-row">
+             <button type="button" class="btn tonal" data-follow="smaller" data-id="${esc(p.id)}">${ICO.split(16)}拆小</button>
+             <button type="button" class="btn tonal" data-follow="later" data-id="${esc(p.id)}">${ICO.clock(16)}延期</button>
+           </div>`}
       <button type="button" class="btn danger block" data-follow="archive" data-id="${esc(p.id)}">归档</button>
     </div>`;
   document.body.appendChild(host);
@@ -1148,6 +1262,10 @@ function renderSettings() {
       <button type="button" class="btn solid block" id="pf-save">保存偏好</button>
     </div>
     <div class="set-group">
+      <h3>工作日历</h3>
+      <div id="m-calendar-host"></div>
+    </div>
+    <div class="set-group">
       <h3>外观主题</h3>
       <div class="seg" id="m-theme-seg">
         ${THEMES.map((t) => `<button type="button" class="${loadTheme() === t.id ? 'on' : ''}" data-theme-id="${t.id}">${esc(t.label)}</button>`).join('')}
@@ -1189,6 +1307,8 @@ function renderSettings() {
       pfMsg.textContent = isLocal() ? '保存失败，请检查输入或本机存储' : '保存失败，请检查服务端连接'; pfMsg.className = 'probe bad';
     }
   };
+  const mCalHost = host.querySelector<HTMLElement>('#m-calendar-host');
+  if (mCalHost) mountWorkCalendar(mCalHost, s.calendar, { compact: true, onSaved: () => void refresh() });
   document.getElementById('m-theme-seg')!.addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-theme-id]');
     if (!b) return;

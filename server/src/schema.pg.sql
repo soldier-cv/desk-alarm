@@ -190,3 +190,4 @@ ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS start_lead text NOT NULL DEFAULT '
 
 ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS plan_history jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS progressed_at timestamptz;
+ALTER TABLE pursuits ADD COLUMN IF NOT EXISTS checkin_state jsonb;

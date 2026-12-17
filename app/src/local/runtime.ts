@@ -1,6 +1,8 @@
 import { decodeBackup, encodeBackup } from './backup';
 import { invoke } from '@tauri-apps/api/core';
 import type { ServerMessage } from '../../../shared/types';
+import { defaultWorkCalendar } from '../../../shared/calendar';
+import { syncRemoteHolidays } from '../../../shared/holiday-sync';
 import { alarmPlan, nextCheck, tick } from './engine';
 import { empty, mutate, query, validated, type State } from './model';
 
@@ -82,6 +84,33 @@ async function commit(next: State) {
 }
 export async function localRequest<T>(path: string, init: RequestInit): Promise<T> {
   const method = init.method ?? 'GET';
+  if (path === '/calendar/sync' && method === 'POST') {
+    const body = (init.body ? JSON.parse(String(init.body)) : {}) as { remoteUrl?: string; years?: number[] };
+    await tail;
+    const cur = state.meta.settings.calendar ?? defaultWorkCalendar();
+    const remoteUrl = body.remoteUrl !== undefined ? body.remoteUrl : cur.remoteUrl;
+    const res = await syncRemoteHolidays({ remoteUrl, years: body.years });
+    if (!res.ok || !res.dataset) {
+      return { ok: false, message: res.error ?? '更新节假日失败', settings: structuredClone(state.meta.settings) } as T;
+    }
+    return serialize(async () => {
+      const draft = structuredClone(state);
+      const updated = mutate(draft, '/settings', 'PATCH', {
+        calendar: {
+          ...(draft.meta.settings.calendar ?? defaultWorkCalendar()),
+          ...(body.remoteUrl !== undefined ? { remoteUrl: body.remoteUrl } : {}),
+          holidayCache: res.dataset,
+        },
+      }, Date.now()) as { settings: State['meta']['settings'] };
+      await commit(draft);
+      return {
+        ok: true,
+        settings: structuredClone(updated.settings),
+        years: res.dataset!.years,
+        sourceUsed: res.sourceUsed,
+      } as T;
+    });
+  }
   if (method === 'GET') {
     await tail;
     return structuredClone(query(state, path, Date.now())) as T;

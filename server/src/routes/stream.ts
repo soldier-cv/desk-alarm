@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ClientMessage, Nudge, ServerMessage } from '../../../shared/types.js';
-import { levelForStrength } from '../../../shared/types.js';
+import { isCheckinRule, levelForStrength } from '../../../shared/types.js';
 import { resolveSession } from '../auth.js';
 import { followUp } from '../drive.js';
 import { hub } from '../hub.js';
@@ -10,7 +10,7 @@ import { getPursuit, listPursuits } from '../repo/pursuits.js';
 import { updateStep } from '../repo/steps.js';
 import { listDevices, markOfflineHint, markOnline, touch } from '../repo/devices.js';
 import { getSettings } from '../repo/settings.js';
-import { inQuietHours, overdueReason } from '../policy.js';
+import { checkinCountToday, inQuietHours, overdueReason, rolloverIntervalDueIfExpired } from '../policy.js';
 
 export async function streamRoutes(app: FastifyInstance) {
   app.get('/stream', { websocket: true }, (socket, req) => {
@@ -38,10 +38,17 @@ export async function streamRoutes(app: FastifyInstance) {
       const mine = activePursuits.filter((p) =>
         p.deviceIds.length === 0 || p.deviceIds.includes(device.id),
       );
+      const activeOverdue = (p: (typeof mine)[number]) => {
+        if (p.dueAt === null || p.dueAt > nowMs) return false;
+        if (!isCheckinRule(p.recurrence)) return true;
+        return rolloverIntervalDueIfExpired(
+          p.recurrence!, p.dueAt, nowMs, checkinCountToday(p, nowMs), settings.calendar,
+        ) === undefined;
+      };
       const overdue = inQuietHours(settings, nowMs)
         ? []
         : mine
-            .filter((p) => p.dueAt !== null && p.dueAt <= nowMs)
+            .filter(activeOverdue)
             .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))
             .map((p) => {
               const { reason } = overdueReason(p.strength, p.dueAt!, nowMs);
@@ -54,7 +61,7 @@ export async function streamRoutes(app: FastifyInstance) {
         .slice(0, 10)
         .map((p) => ({ id: p.id, dueAt: p.dueAt!, strength: p.strength }));
       const overdueStrong = mine.filter(
-        (p) => p.dueAt !== null && p.dueAt <= nowMs && p.strength === 'strong',
+        (p) => activeOverdue(p) && p.strength === 'strong',
       ).length;
       await markOnline(device.id);
       log.info('ws connected', {
