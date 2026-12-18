@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.8.1] - 2026-12-18
+
 ### Fixed
 - Windows 强提醒收到后立即请求置顶弹窗，窗口显示失败会提示并记录日志。静音时段内的测试会说明拦截原因。
+
+### Changed
 - Android 改用紧凑列表，标题下显示时间、项目与步骤进度。右侧可直接完成或签到，展开后处理下一步、延期和拆小。快速记加号移到底栏右端，避免遮住条目。
 
 ## [v2.8.0] - 2026-12-17
