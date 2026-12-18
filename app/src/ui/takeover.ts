@@ -95,7 +95,7 @@ function renderActions(p: Payload) {
     const prog = goal ? `（今日 ${cnt}/${goal}）` : (cnt ? `（今日第 ${cnt + 1} 次）` : '');
     el.acts.innerHTML = `
       <button type="button" class="btn solid" data-act="checkin">
-        ${ICO.check(17)}<span>签到 · 开始下一轮${prog}</span><span class="tk-kbd">Enter</span>
+        ${ICO.check(17)}<span>签到 · 开始下一轮${prog}</span>
       </button>
       ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
       <button type="button" class="btn ghost" data-act="done">结束打卡计划</button>
@@ -103,7 +103,7 @@ function renderActions(p: Payload) {
   } else {
     el.acts.innerHTML = `
       <button type="button" class="btn solid" data-act="done">
-        ${ICO.check(17)}<span>${completionLabel(rule, '完成整项')}</span>${rule ? '' : '<span class="tk-kbd">Enter</span>'}
+        ${ICO.check(17)}<span>${completionLabel(rule, '完成整项')}</span>
       </button>
       <button type="button" class="btn tonal" data-act="smaller">${ICO.split(16)}<span>拆小步骤</span></button>
       ${more ? `<button type="button" class="btn ghost" data-act="next">下一条（剩余 ${p.items.length - p.index - 1}）</button>` : ''}
@@ -273,27 +273,22 @@ async function act(kind: string, anchor: HTMLElement) {
 
 document.addEventListener('click', (ev) => {
   const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
-  if (b && ev.detail <= 1) void act(b.dataset.act!, b);
+  if (b && ev.detail === 1) void act(b.dataset.act!, b);
 });
 
-// Esc 不结束强提醒，且当有弹窗打开时先交由弹窗处理
+// 置顶窗可能在用户打字时抢到焦点，捕获阶段也要拦住子弹窗的回车提交。
 document.addEventListener('keydown', (ev) => {
-  if (ev.defaultPrevented || ev.isComposing || document.querySelector('.md-mask, .dp-pop')) return;
-  if (ev.key === 'Enter' && item()) {
-    if (ev.repeat) { ev.preventDefault(); return; }
-    // 按钮的 Enter 由浏览器派发 click，否则会同时触发「完成整项」。
-    if (ev.target !== document.body && ev.target !== el.root && ev.target !== document.documentElement) return;
-    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    ev.preventDefault();
-    // 签到型支持 Enter 直接签到；普通重复事项的完成会终止后续提醒，只接受明确点击。
-    if (isCheckinPursuit(item())) void act('checkin', el.root);
-    else if (!item()?.recurrence) void act('done', el.root);
+  if (ev.key === 'Enter' || (ev.key === ' ' && (ev.target as Element).closest('button'))) {
+    if (!ev.isComposing) ev.preventDefault();
+    ev.stopPropagation();
+    return;
   }
+  if (ev.defaultPrevented || ev.isComposing || document.querySelector('.md-mask, .dp-pop')) return;
   if (ev.key === 'Escape') {
     void emit('takeover:close-blocked', {});
     el.root.classList.add('shake');
   }
-});
+}, true);
 
 el.stage.setAttribute('role', 'status');
 listen<{ id: string; version: number; message: string }>('takeover:error', ({ payload }) => {

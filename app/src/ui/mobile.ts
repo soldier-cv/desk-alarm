@@ -784,6 +784,15 @@ function mobileRuleFieldsHtml(freq: Freq, rf: RuleFields, ro: string): string {
       </div>` : ''}`;
 }
 
+const detailSaveStatus = new Map<string, string>();
+
+function mobileSaveStatus(id: string, status: string) {
+  detailSaveStatus.set(id, status);
+  if (view !== 'detail' || selectedId !== id) return;
+  const badge = document.getElementById('detail-save-status');
+  if (badge) badge.textContent = status;
+}
+
 function renderDetail() {
   const host = document.getElementById('v-detail');
   const p = findPursuit(selectedId);
@@ -813,6 +822,7 @@ function renderDetail() {
       <b>推进详情</b>
       <button type="button" class="btn sm tonal" id="clone" data-id="${esc(p.id)}">${ICO.clone(15)}克隆</button>
     </div>
+    ${locked ? '' : `<div class="detail-save-status" id="detail-save-status" role="status">${detailSaveStatus.get(p.id) ?? '名称和项目离开输入框后自动保存'}</div>`}
     <div class="detail-scroll">
       ${locked ? `<div class="detail-locked">${ICO.archive(14)}<span>已归档 · 只读</span></div>` : ''}
       <div class="set-group">
@@ -892,7 +902,7 @@ function renderDetail() {
         ${actionsFor(p.status, p.recurrence).includes('checkin')
           ? `<button type="button" class="btn solid block" data-follow="checkin" data-id="${esc(p.id)}">${ICO.check(17)}签到 · 开始下一轮</button>`
           : actionsFor(p.status, p.recurrence).includes('done')
-            ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}${completionLabel(p.recurrence)}</button>`
+            ? `<button type="button" class="btn solid block" data-follow="done" data-id="${esc(p.id)}">${ICO.check(17)}${completionLabel(p.recurrence, '完成事项')}</button>`
             : ''}
         <div class="detail-acts-grid">
           ${(['later', 'smaller', 'reopen', 'done', 'archive'] as FollowupAction[])
@@ -908,16 +918,20 @@ function renderDetail() {
   bindFollowButtons(host);
 
   const titleEl = host.querySelector<HTMLTextAreaElement>('#d-text')!;
+  titleEl.addEventListener('input', () => mobileSaveStatus(p.id, titleEl.value.trim() ? '离开输入框后保存' : '事项内容不能为空'));
   titleEl.addEventListener('change', () => {
     const val = titleEl.value.trim();
-    if (!val || val === p.text) return;
+    if (!val) return;
+    if (val === p.text) { mobileSaveStatus(p.id, '无更改'); return; }
     void patchPursuit(p, { text: val });
   });
 
   const projEl = host.querySelector<HTMLInputElement>('#d-project')!;
+  projEl.addEventListener('input', () => mobileSaveStatus(p.id, '离开输入框后保存'));
   projEl.addEventListener('change', () => {
     const val = projEl.value.trim() || null;
     if (val !== (p.project ?? null)) void patchPursuit(p, { project: val });
+    else mobileSaveStatus(p.id, '无更改');
   });
 
   host.querySelector('#d-due')?.addEventListener('click', () => {
@@ -968,6 +982,12 @@ function renderDetail() {
   host.querySelector<HTMLInputElement>('#new-step')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') void addMobileStep(p);
   });
+  host.querySelector('#note')?.addEventListener('input', () => mobileSaveStatus(p.id, '备注未保存 · 点「保存备注」'));
+  const markRuleDirty = () => mobileSaveStatus(p.id, '规则未保存 · 点「保存重复规则」');
+  host.querySelector('#m-rule-extra')?.addEventListener('input', markRuleDirty);
+  host.querySelector('#m-rule-extra')?.addEventListener('click', (ev) => {
+    if ((ev.target as HTMLElement).closest('[data-wd], [data-m-win-preset]')) markRuleDirty();
+  });
   host.querySelector('#save-note')?.addEventListener('click', () => {
     const note = (host.querySelector('#note') as HTMLTextAreaElement).value;
     void patchPursuit(p, { note: note || null });
@@ -1002,6 +1022,7 @@ function renderDetail() {
 
   const freqSel = host.querySelector<HTMLSelectElement>('#rule-freq')!;
   freqSel.addEventListener('change', () => {
+    markRuleDirty();
     const f = freqSel.value as Freq;
     const extra = host.querySelector<HTMLElement>('#m-rule-extra')!;
     const current: RuleFields = {
@@ -1046,22 +1067,42 @@ async function addMobileStep(p: Pursuit) {
   } catch (e) { toast(msgOf(e)); }
 }
 
-async function patchPursuit(p: Pursuit, patch: Record<string, unknown>) {
+const detailWriteTails = new Map<string, Promise<void>>();
+
+function patchPursuit(p: Pursuit, patch: Record<string, unknown>) {
+  mobileSaveStatus(p.id, '保存中…');
+  const previous = detailWriteTails.get(p.id) ?? Promise.resolve();
+  const next: Promise<void> = previous.then(() => writeDetailPatch(p, patch, () => detailWriteTails.get(p.id) === next));
+  detailWriteTails.set(p.id, next);
+  void next.finally(() => {
+    if (detailWriteTails.get(p.id) === next) detailWriteTails.delete(p.id);
+  }).catch(() => {});
+  return next;
+}
+
+async function writeDetailPatch(p: Pursuit, patch: Record<string, unknown>, isLatest: () => boolean) {
   const scrollTop = document.querySelector<HTMLElement>('.detail-scroll')?.scrollTop ?? 0;
   try {
-    const r = await api.update(p.id, { ...patch, version: versionOf(p) });
+    const current = findPursuit(p.id) ?? p;
+    const r = await api.update(p.id, { ...patch, version: versionOf(current) });
     remember(r.pursuit);
-    toast('已保存');
+    if (!isLatest()) return;
+    mobileSaveStatus(p.id, '已保存');
+    if (view !== 'detail' || selectedId !== p.id) return;
+    if ('text' in patch || 'project' in patch || 'note' in patch) return;
     renderDetail();
     const scroller = document.querySelector<HTMLElement>('.detail-scroll');
     if (scroller) scroller.scrollTop = scrollTop;
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
       await refresh();
-      if (view === 'detail') renderDetail();
+      mobileSaveStatus(p.id, '保存冲突 · 请核对最新内容');
+      if (view === 'detail' && selectedId === p.id) renderDetail();
       toast('刚在别的设备上改过，已刷新');
+    } else {
+      mobileSaveStatus(p.id, '未保存');
+      toast(friendlyScheduleError(e));
     }
-    else toast(friendlyScheduleError(e));
   }
 }
 

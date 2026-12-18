@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+- 桌面条目保留步骤进度，不显示「下一步」操作；桌面和 Android 的编辑页显示保存状态，「完成事项」不是保存。
+
 ### Changed
+- 桌面强提醒仅接受点击或点按，避免弹窗抢焦点时回车误完成或签到。
 - 桌面和 Android 的头像按账号固定暖色系，切换主题时保持色相。桌面侧栏和 Android 顶栏的品牌标志去掉黑底。
 
 ## [v2.8.1] - 2026-12-18

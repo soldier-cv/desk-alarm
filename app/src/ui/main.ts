@@ -1,4 +1,4 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml, stepButton } from './deadlines';
+import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml } from './deadlines';
 import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
@@ -817,7 +817,7 @@ function rowHtml(p: Pursuit): string {
       </div>
       <div class="it-title">${esc(p.text)}</div>
       <div class="it-meta">
-        ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
+        ${delayTag(p)} ${progressHtml(p)}
         ${p.url ? `<span class="tag" title="${esc(p.url)}">${ICO.link(12)}${esc(hostOf(p.url))}</span>` : ''}
         ${p.path ? `<span class="tag path" title="${esc(p.path)}">${esc(p.path)}</span>` : ''}
       </div>
@@ -912,7 +912,7 @@ function stripHtml(): string {
         <div class="it-title">${esc(p.text)}</div>
         <div class="it-meta">
           ${p.project ? `<span class="pchip">${esc(p.project)}</span>` : ''}
-          ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
+          ${delayTag(p)} ${progressHtml(p)}
         </div>
       </div>
       <div class="it-act">
@@ -1077,6 +1077,7 @@ function renderEditor() {
   box.innerHTML = `
     <div class="ed-head">
       <b>推进详情</b>
+      ${locked ? '' : `<span class="ed-saved" id="ed-saved" role="status">${editSaves.get(p.id)?.status ?? '文字自动保存'}</span><button class="btn sm tonal" type="button" data-act="retry-editor" ${editSaves.get(p.id)?.status === '未保存 · 可重试' ? '' : 'hidden'}>重试</button>`}
       <button type="button" class="btn icon-only sm" data-act="close-editor" title="收起详情 (Esc)" aria-label="收起详情">${ICO.close(16)}</button>
     </div>
     <div class="ed-body">
@@ -1145,7 +1146,6 @@ function renderEditor() {
 
     <div class="ed-foot">
       <div class="ed-foot-bar">
-        <span class="ed-saved" id="ed-saved">修改即时保存</span>
         <div class="ed-foot-actions">${secBtns.join('')}</div>
         <button type="button" class="btn icon-only sm ghost ed-foot-more" data-act="more" title="更多操作" aria-label="更多操作">···</button>
       </div>
@@ -1178,8 +1178,7 @@ function renderEditor() {
         extra.hidden = fieldsFor(key).length === 0;
       }
       if (key === 'none') {
-        void api.update(p.id, { recurrence: buildRecurrence(key, current), version: versionOf(p) })
-          .then(refresh).catch((err) => flashConflict(err, p.id));
+        queueEditorPatch(p.id, { recurrence: buildRecurrence(key, current) });
       }
     });
   };
@@ -1312,7 +1311,7 @@ function renderSettingsView(box: HTMLElement) {
     <section class="set-card">
       <h2>提醒与设备自检</h2>
       <div class="set-row">
-        <div><b>测试提醒</b><small>强提醒弹窗需操作后关闭，测试也遵守静音时段</small></div>
+        <div><b>测试提醒</b><small>强提醒需点击处理，回车无效。测试也遵守静音时段。</small></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn sm tonal" data-test-strength="weak">测试弱提醒</button>
           <button type="button" class="btn sm tonal-hot" data-test-strength="strong">${ICO.bolt(13)}测试强提醒</button>
@@ -1817,9 +1816,7 @@ function openWhenPicker(p: Pursuit, anchor: HTMLElement) {
     anchor,
     title: '修改截止时间',
     onPick: (at) => {
-      const cur = findPursuit(p.id) ?? p;
-      void api.update(cur.id, { dueAt: at, version: versionOf(cur) })
-        .then(refresh).catch((err) => flashConflict(err, p.id));
+      queueEditorPatch(p.id, { dueAt: at });
     },
   });
 }
@@ -2083,21 +2080,7 @@ function onEditorClick(ev: Event) {
   if (p.status === 'archived' &&
       !['clone', 'delete', 'more', 'close-editor'].includes(t.dataset.act ?? '')) return;
 
-  const savePatch = (patch: Record<string, unknown>) => {
-    const cur = findPursuit(p.id) ?? p;
-      void api.update(cur.id, { ...patch, version: versionOf(cur) })
-        .then(() => {
-          const badge = document.getElementById('ed-saved');
-          if (badge) badge.textContent = '已保存';
-          void refresh();
-        }).catch((err) => {
-          if (err instanceof ApiError && err.status === 400 && /recurrence/i.test(err.message)) {
-            flash(friendlyScheduleError(err));
-            return;
-          }
-          flashConflict(err, p.id);
-        });
-  };
+  const savePatch = (patch: Record<string, unknown>) => queueEditorPatch(p.id, patch);
 
   if (t.dataset.strength) { savePatch({ strength: t.dataset.strength }); return; }
   if (t.dataset.startLead) { savePatch({ startLead: t.dataset.startLead }); return; }
@@ -2137,6 +2120,14 @@ function onEditorClick(ev: Event) {
   const act = t.dataset.act;
   if (!act) return;
   switch (act) {
+    case 'retry-editor': {
+      const save = editSaves.get(p.id);
+      if (save) {
+        editorStatus(p.id, save, '保存中…');
+        void flushEditorPatch(p.id, save);
+      }
+      return;
+    }
     case 'add-step': {
       const input = $<HTMLInputElement>('#new-step');
       const text = input?.value.trim();
@@ -2223,29 +2214,84 @@ function onEditorKeydown(ev: KeyboardEvent) {
   void api.addStep(p.id, { text: t.value.trim() }).then(refresh).catch((e) => flash(msgOf(e)));
 }
 
+type EditSave = { pending: Record<string, unknown>; timer: number; running: boolean; status: string };
+const editSaves = new Map<string, EditSave>();
+
+function editorStatus(id: string, save: EditSave, status: string) {
+  save.status = status;
+  if (state.selected !== id) return;
+  const badge = document.getElementById('ed-saved');
+  if (badge) badge.textContent = status;
+  const retry = document.querySelector<HTMLButtonElement>('[data-act="retry-editor"]');
+  if (retry) retry.hidden = status !== '未保存 · 可重试';
+}
+
+function queueEditorPatch(id: string, patch: Record<string, unknown>, delay = 0) {
+  let save = editSaves.get(id);
+  if (!save) {
+    save = { pending: {}, timer: 0, running: false, status: '' };
+    editSaves.set(id, save);
+  }
+  Object.assign(save.pending, patch);
+  editorStatus(id, save, '保存中…');
+  window.clearTimeout(save.timer);
+  const target = save;
+  target.timer = delay ? window.setTimeout(() => {
+    target.timer = 0;
+    void flushEditorPatch(id, target);
+  }, delay) : 0;
+  if (!delay) void flushEditorPatch(id, target);
+}
+
+async function flushEditorPatch(id: string, save: EditSave) {
+  const p = findPursuit(id);
+  if (!p || save.running || save.timer || !Object.keys(save.pending).length) return;
+  const patch = save.pending;
+  save.pending = {};
+  save.running = true;
+  try {
+    const { pursuit } = await api.update(id, { ...patch, version: versionOf(p) });
+    for (const list of [state.pursuits, state.all]) {
+      const i = list.findIndex((item) => item.id === id);
+      if (i >= 0 && versionOf(list[i]) <= versionOf(pursuit)) list[i] = pursuit;
+    }
+    if (!Object.keys(save.pending).length) {
+      editorStatus(id, save, '已保存');
+      void refresh();
+    }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400 && /recurrence/i.test(err.message)) {
+      editorStatus(id, save, '规则未保存');
+      flash(friendlyScheduleError(err));
+    } else if (err instanceof ApiError && err.status === 409) {
+      window.clearTimeout(save.timer);
+      save.timer = 0;
+      save.pending = { ...patch, ...save.pending };
+      editorStatus(id, save, '未保存 · 可重试');
+      flash('这条刚在别的设备上改过，保存冲突，请核对最新内容再重试');
+      await refresh();
+      return;
+    } else {
+      editorStatus(id, save, '未保存 · 可重试');
+      save.pending = { ...patch, ...save.pending };
+      window.clearTimeout(save.timer);
+      save.timer = 0;
+      flash(isLocal() ? '保存失败，请检查输入或本机存储' : '保存失败，请检查服务端连接');
+      return;
+    }
+  } finally {
+    save.running = false;
+  }
+  if (!save.timer && Object.keys(save.pending).length) void flushEditorPatch(id, save);
+}
+
 function onEditorInput(ev: Event) {
   const t = ev.target as HTMLInputElement | HTMLTextAreaElement;
   const p = findPursuit(state.selected);
   if (!p || p.status === 'archived') return;
   if (t.id !== 'f-text' && t.id !== 'f-note' && t.id !== 'f-project') return;
-  const id = p.id;
-  const value = t.value;
   const key = t.id === 'f-text' ? 'text' : t.id === 'f-note' ? 'note' : 'project';
-  const badge = document.getElementById('ed-saved');
-  if (badge) badge.textContent = '保存中…';
-  const w = window as unknown as Record<string, number>;
-  clearTimeout(w.__pursuitDeb);
-  w.__pursuitDeb = window.setTimeout(() => {
-    const cur = findPursuit(id);
-    if (!cur) return;
-    const payload = key === 'text' ? value : value.trim() || null;
-    void api.update(id, { [key]: payload, version: versionOf(cur) })
-      .then(() => {
-        const b = document.getElementById('ed-saved');
-        if (b) b.textContent = '已保存';
-        void refresh();
-      }).catch((err) => flashConflict(err, id));
-  }, 500);
+  queueEditorPatch(p.id, { [key]: key === 'text' ? t.value : t.value.trim() || null }, 500);
 }
 
 function flashConflict(err: unknown, pursuitId: string) {

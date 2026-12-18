@@ -52,33 +52,48 @@ describe('桌面强提醒事件', () => {
     listeners.clear();
   });
 
-  it('按钮焦点 Enter 不额外完成整项；无焦点长按只完成一条', () => {
-    const key = listeners.get('keydown')!;
+  function press(key: string, focused = false, repeat = false) {
     const preventDefault = vi.fn();
-    key({ target: {}, key: 'Enter', preventDefault });
-    expect(preventDefault).not.toHaveBeenCalled();
-    expect(emit).not.toHaveBeenCalled();
-    key({ target: document.body, key: 'Enter', preventDefault });
+    const stopPropagation = vi.fn();
+    const target = { closest: () => focused ? {} : null };
+    listeners.get('keydown')!({ target, key, repeat, preventDefault, stopPropagation });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(stopPropagation).toHaveBeenCalledOnce();
+  }
+
+  it('回车、长按或按钮上的空格不会处理任何提醒', () => {
+    expect(document.querySelector('#tk-acts')!.innerHTML).not.toContain('Enter');
+    press('Enter');
+    press('Enter', true);
+    press(' ', true);
     show('B', 1);
-    vi.advanceTimersByTime(1000);
-    key({ target: document.body, key: 'Enter', repeat: true, preventDefault });
-    expect(preventDefault).toHaveBeenCalledTimes(2);
-    expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'A', version: 1 });
+    press('Enter', true, true);
+    for (const action of ['done', 'checkin', 'archive', 'later', 'step', 'next', 'smaller', 'later-custom']) {
+      click(action, 0);
+    }
+    expect(emit).not.toHaveBeenCalled();
+    expect(openStepsDialog).not.toHaveBeenCalled();
+    expect(openDateTimePicker).not.toHaveBeenCalled();
+    click('done');
+    expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'B', version: 1 });
   });
 
   it('无焦点回车不会停止重复事项，明确点击按钮仍可结束系列', () => {
     show('daily', 2, true);
     expect(document.querySelector('#tk-acts')!.innerHTML).toContain('完成并停止重复');
-    listeners.get('keydown')!({ target: document.body, key: 'Enter', preventDefault: vi.fn() });
+    press('Enter');
     expect(emit).not.toHaveBeenCalled();
     click('done');
     expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'done', pursuitId: 'daily', version: 2 });
   });
 
-  it('签到间隔事项展示签到主按钮，回车直接触发签到而非结束系列', () => {
+  it('间隔打卡只可点击签到', () => {
     show('water', 3, { freq: 'interval', dailyGoal: 8 });
     expect(document.querySelector('#tk-acts')!.innerHTML).toContain('签到 · 开始下一轮');
-    listeners.get('keydown')!({ target: document.body, key: 'Enter', preventDefault: vi.fn() });
+    expect(document.querySelector('#tk-acts')!.innerHTML).not.toContain('Enter');
+    press('Enter');
+    expect(emit).not.toHaveBeenCalled();
+    click('checkin');
     expect(emit).toHaveBeenCalledExactlyOnceWith('takeover:action', { action: 'checkin', pursuitId: 'water', version: 3 });
   });
 
