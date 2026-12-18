@@ -110,8 +110,8 @@ pub fn toggle_main(app: AppHandle) {
 
 /// 亮出强提醒接管窗口。payload 直接透传给前端
 #[tauri::command]
-pub fn show_takeover(app: AppHandle, payload: Value) {
-    windows::show_takeover(&app, payload);
+pub fn show_takeover(app: AppHandle, payload: Value) -> Result<(), String> {
+    windows::show_takeover(&app, payload)
 }
 
 /// 前端处理完之后调用，解锁并收起接管窗口

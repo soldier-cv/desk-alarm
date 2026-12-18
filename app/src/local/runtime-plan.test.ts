@@ -20,14 +20,15 @@ async function setup(android = true) {
   const status = vi.fn();
   const runtime = await import('./runtime');
   await runtime.loadLocal(android, report);
-  runtime.startLocal(vi.fn(), status);
+  const deliver = vi.fn();
+  runtime.startLocal(deliver, status);
   const flush = () => vi.advanceTimersByTimeAsync(0);
   await flush();
   const save = () => runtime.localRequest('/pursuits', {
     method: 'POST',
     body: JSON.stringify({ text: '出门', dueAt: Date.now() + 3600000, strength: 'strong' }),
   });
-  return { schedule, report, status, save, doc, flush, runtime };
+  return { schedule, report, status, save, doc, flush, runtime, deliver };
 }
 
 afterEach(() => {
@@ -82,5 +83,22 @@ describe('Android 本地闹钟排程', () => {
     const { schedule, save } = await setup(false);
     await save();
     expect(schedule).not.toHaveBeenCalled();
+  });
+});
+
+it('桌面主窗隐藏时，到点仍投递一次强提醒', async () => {
+  const { doc, runtime, deliver } = await setup(false);
+  doc.hidden = true;
+  await runtime.localRequest('/pursuits', {
+    method: 'POST',
+    body: JSON.stringify({ text: '托盘提醒', dueAt: Date.now() + 3000, strength: 'strong' }),
+  });
+  deliver.mockClear();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(deliver).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(deliver).toHaveBeenCalledTimes(1);
+  expect(deliver.mock.calls[0][0]).toMatchObject({
+    t: 'pursuit.nudge', level: 4, channel: 'takeover',
   });
 });

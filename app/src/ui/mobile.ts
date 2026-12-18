@@ -1,4 +1,4 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, stepButton } from './deadlines';
+import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml, stepButton } from './deadlines';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 /**
@@ -385,8 +385,6 @@ function renderTodoShell() {
 
 function entryHtml(p: Pursuit): string {
   const u = warmthOf(p);
-  const total = p.steps.length;
-  const done = p.steps.filter((s) => s.state === 'done').length;
   const isDone = p.status === 'done';
   const isArchived = p.status === 'archived';
   const checkin = isCheckinPursuit(p);
@@ -395,17 +393,12 @@ function entryHtml(p: Pursuit): string {
 
   return `
   <article class="entry u-${u}${isDone ? ' done' : ''}" data-open="${esc(p.id)}">
-    <div class="entry-top">
-      ${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
-      <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
-      ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
-      ${checkin ? '<span class="m-pchip">间隔打卡</span>' : ''}
-      ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}
-      ${total ? `<span class="step-pill">${done}/${total}</span>` : ''}
-    </div>
+    <div class="entry-top">${entryTime(p, u, ci)}</div>
     <div class="txt">${esc(p.text)}</div>
-      ${delayTag(p)} ${stepButton(p)}
-    ${total ? `<div class="prog"><i style="width:${Math.round((done / total) * 100)}%"></i></div>` : ''}
+    <div class="it-meta">
+      ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
+      ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
+    </div>
     <div class="acts${p.recurrence && actions.includes('done') ? ' recurring' : ''}">
       ${actions.map((a) => `<button type="button" class="btn ${a === 'done' || a === 'checkin' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : (a === 'checkin' && ci ? ci.btnLabel : FOLLOWUP_ACTION_LABEL[a])}</button>`).join('')}
       ${!isDone && !isArchived ? `
@@ -512,10 +505,12 @@ function stripHtmlMobile(): string {
   if (!strip.all) return '';
   return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${strip.shown.map((p) => `
     <article class="entry strip" data-open="${esc(p.id)}">
-      <div class="entry-top"><span>${esc(advanceDueLabel(p, now))}</span>${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}</div>
+      <div class="entry-top">${esc(advanceDueLabel(p, now))}</div>
       <div class="txt">${esc(p.text)}</div>
-      ${delayTag(p)} ${stepButton(p)}
-      ${p.steps.length ? `<div class="prog"><i style="width:${Math.round(p.steps.filter((s) => s.state === 'done').length / p.steps.length * 100)}%"></i></div>` : ''}
+      <div class="it-meta">
+        ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
+        ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
+      </div>
       <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">${completionLabel(p.recurrence)}</button></div>
     </article>`).join('')}
     ${strip.more ? `<div class="m-strip-more">还有 ${strip.more} 条，去计划按日期查看 →</div>` : ''}`;

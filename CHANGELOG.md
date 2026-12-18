@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Fixed
+- Windows 强提醒收到后立即请求置顶弹窗，窗口显示失败会提示并记录日志。静音时段内的测试会说明拦截原因。
+- Android 条目的时间行与桌面一致，项目与步骤进度移到标题下方。
+
 ## [v2.8.0] - 2026-12-17
 
 ### Added

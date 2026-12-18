@@ -1,4 +1,4 @@
-import { serverNow, type Pursuit } from '../api';
+import { dueLabel, serverNow, staleLabel, type Pursuit } from '../api';
 import { isLocal } from '../local/runtime';
 import { delays, weekly } from '../local/delays';
 import { ICO } from '../icons';
@@ -8,6 +8,13 @@ const esc = (s: string) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => (
     c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'
   ));
+
+export function entryTime(p: Pursuit, u: string, ci: { nextText: string; progressText: string } | null) {
+  return `${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
+    <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
+    ${ci ? '<span class="tag">间隔打卡</span>' : ''}
+    ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}`;
+}
 
 export function delayTag(p: Pursuit) {
   const { count, duration } = delays(p);

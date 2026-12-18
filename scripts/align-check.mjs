@@ -187,7 +187,9 @@ ok('全局快捷键可在设置页配置', /id="set-hotkey"/.test(src.main) && /
 ok('快捷键改动会持久化并由 Rust 提前注册', /capture-hotkey\.txt/.test(src.commandsRs) && /capture_hotkey\(&handle\)/.test(read('app/src-tauri/src/lib.rs')));
 ok('列表行不提供左侧完成勾选', !/it-check/.test(src.main) && !/it-check/.test(src.styles));
 ok('列表行恢复已发布卡片样式', /\.item \{[\s\S]{0,300}?border-radius: var\(--shape-md\)/.test(src.styles) && /\.item \{[\s\S]{0,300}?border: 1px solid var\(--md-outline-variant\)/.test(src.styles));
-ok('强提醒条目有 ⚡ 徽标', /str-badge/.test(src.main) && /\.str-badge/.test(src.styles));
+ok('强提醒条目有 ⚡ 徽标', [src.main, mobileSrc].every(s => /entryTime\(/.test(s)) &&
+  /str-badge/.test(read('app/src/ui/deadlines.ts')) &&
+  [src.styles, read('app/src/styles-mobile.css')].every(s => /\.str-badge/.test(s)));
 ok('连接状态显示在设置页服务端地址处', /id="set-conn"/.test(src.main) && !/id="sdot"/.test(src.main) && !/conn-dot/.test(src.main));
 ok('捕获输入框图标与输入框同量级', /ICO\.add\(24\)/.test(src.main) && /ICO\.add\(24\)/.test(read('app/src/ui/capture.ts')));
 ok('更新入口移到左上品牌位', /id="btn-brand"/.test(src.main) && /id="update-dot"/.test(src.main) && !/id="btn-update"/.test(src.main) && /'#btn-brand'[^\n]*openAbout\(\)/.test(src.main));

@@ -1,4 +1,4 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, progressHtml, stepButton } from './deadlines';
+import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml, stepButton } from './deadlines';
 import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
@@ -10,10 +10,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { autoUpdateEnabled, initUpdater, onUpdateChange, openAbout, setAutoUpdate, updateBadge } from '../about';
 import {
-  ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
+  ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, getMachineId, getPlatform,
   hhmm, hostOf, importanceForStrength, isCheckinPursuit, lateBy, levelForStrength, loadConfig,
   normalizeBaseUrl, noteFollowup, onUnauthorized,
-  parseInput, probeServer, saveConfig, serverNow, staleLabel, switchServer,
+  parseInput, probeServer, saveConfig, serverNow, switchServer,
   versionOf, warmthOf, DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
   filterForView, countsOf, advanceStrip, advanceDueLabel, startAtOf,
   type CountsResult, type DayFilter, type Device, type Followup, type FollowupAction, type FocusResult,
@@ -123,7 +123,7 @@ interface TakeoverPayload {
 let takeoverQueue: Pursuit[] = [];
 let takeoverReason = '';
 let lastTakeover: TakeoverPayload | null = null;
-let takeoverTimer: number | null = null;
+let takeoverScheduled = false;
 let lastWeakDigestAt = 0;
 const lastStrongPingAt = new Map<string, number>();
 
@@ -134,7 +134,6 @@ async function reloadAfterAccountChange() {
   if (leavingAccount) return;
   leavingAccount = true;
   rt?.close();
-  if (takeoverTimer !== null) clearTimeout(takeoverTimer);
   takeoverQueue = [];
   lastTakeover = null;
   if (hasTauri()) await Promise.allSettled([invoke('hide_takeover'), invoke('hide_capture')]);
@@ -142,11 +141,13 @@ async function reloadAfterAccountChange() {
 }
 
 function scheduleTakeover() {
-  if (takeoverTimer !== null) clearTimeout(takeoverTimer);
-  takeoverTimer = window.setTimeout(() => {
-    takeoverTimer = null;
-    showTakeover();
-  }, 400);
+  if (takeoverScheduled) return;
+  takeoverScheduled = true;
+  // 托盘中的 WebView 可能节流定时器，只合并本轮同步入队的提醒。
+  queueMicrotask(() => {
+    takeoverScheduled = false;
+    if (!leavingAccount && takeoverQueue.length) showTakeover();
+  });
 }
 
 function enqueueTakeover(p: Pursuit, reason: string, ring = true) {
@@ -179,7 +180,9 @@ function showTakeover() {
     muted: false,
   };
   void invoke('show_takeover', { payload: lastTakeover }).catch((err: unknown) => {
-    flash('接管窗口启动失败：' + (err instanceof Error ? err.message : String(err)));
+    const message = '接管窗口启动失败：' + (err instanceof Error ? err.message : String(err));
+    quiet('log_event', { level: 'error', message });
+    flash(message);
   });
 }
 
@@ -809,10 +812,7 @@ function rowHtml(p: Pursuit): string {
   <div class="item u-${u}${isDone ? ' done' : ''}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}" data-u="${u}">
     <div class="it-main">
       <div class="it-time">
-        ${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
-        <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
-        ${checkin ? '<span class="tag">间隔打卡</span>' : ''}
-        ${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}
+        ${entryTime(p, u, ci)}
       </div>
       <div class="it-title">${esc(p.text)}</div>
       <div class="it-meta">
@@ -1223,7 +1223,7 @@ function tickUrgency() {
     row.classList.add(`u-${u}`);
     const t = row.querySelector<HTMLElement>('.it-time');
     if (t) {
-      t.innerHTML = `${u === 'none' ? '' : `<i class="udot ${u}"></i>`}<span>${esc(`${dueLabel(p)} · ${staleLabel(p)}`)}</span>${p.strength === 'strong' ? `<span class="str-badge">${ICO.bolt(11)}强提醒</span>` : ''}`;
+      t.innerHTML = entryTime(p, u, isCheckinPursuit(p) ? checkinSummary(p) : null);
     }
   }
 }
@@ -1311,7 +1311,7 @@ function renderSettingsView(box: HTMLElement) {
     <section class="set-card">
       <h2>提醒与设备自检</h2>
       <div class="set-row">
-        <div><b>测试提醒</b><small>强提醒需操作后关闭</small></div>
+        <div><b>测试提醒</b><small>强提醒弹窗需操作后关闭，测试也遵守静音时段</small></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn sm tonal" data-test-strength="weak">测试弱提醒</button>
           <button type="button" class="btn sm tonal-hot" data-test-strength="strong">${ICO.bolt(13)}测试强提醒</button>
@@ -1495,8 +1495,8 @@ function testFollowup(strength: 'strong' | 'weak') {
     ],
     deviceIds: [], source: 'app',
   };
-  control.fire(fake, levelForStrength(strength), '这是测试，不会改你的数据', 'in_app');
-  flash(`${strength === 'strong' ? '强' : '弱'}提醒已触发`);
+  const fired = control.fire(fake, levelForStrength(strength), '这是测试，不会改你的数据', 'in_app');
+  flash(fired ? `已请求${strength === 'strong' ? '强' : '弱'}提醒` : '当前为静音时段，未触发测试提醒');
 }
 
 async function loadSettingsForm() {

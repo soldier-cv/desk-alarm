@@ -199,7 +199,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .m-today-tail { display: flex; align-items: center; gap: 8px; padding: 14px 2px 0; font-size: 11.5px; color: var(--md-on-surface-muted); }
 .m-today-tail .m-link { margin-left: auto; }
 
-/* ---------- M3 推进项卡片 + 四档临近梯度 ---------- */
+/* ---------- M3 推进项卡片 ---------- */
 .entry {
   background-color: var(--md-surface-container-low);
   border: 1px solid var(--md-outline-variant);
@@ -212,13 +212,13 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 
 
 .entry-top {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  font-size: 12.5px; color: var(--md-on-surface-muted); margin-bottom: 6px;
+  font-family: var(--mono); font-size: 11.5px; color: var(--md-on-surface-muted);
+  margin-bottom: 3px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
 .entry.u-close .entry-top { color: var(--warn-text); }
 .entry.u-due .entry-top, .entry.u-over .entry-top { color: var(--md-primary); font-weight: 600; }
 
-.udot { width: 6px; height: 6px; border-radius: var(--shape-full); flex: none; display: inline-block; }
+.udot { width: 6px; height: 6px; border-radius: var(--shape-full); flex: none; }
 .udot.soon { background: var(--dot-soon); }
 .udot.close { background: var(--dot-close); }
 .udot.due, .udot.over { background: var(--md-primary); }
@@ -227,13 +227,9 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 
 .str-badge {
   display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 8px; border-radius: var(--shape-full);
+  padding: 1px 7px; border-radius: var(--shape-full);
   background: var(--md-primary-container); color: var(--md-on-primary-container);
-  font-size: 11px; font-weight: 600;
-}
-.step-pill {
-  margin-left: auto; font-family: var(--mono); font-size: 11.5px;
-  color: var(--md-on-surface-variant);
+  font-family: var(--sans); font-size: 10.5px; font-weight: 600;
 }
 
 .entry .txt {
@@ -242,9 +238,12 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 }
 .entry.done .txt { color: var(--md-on-surface-muted); text-decoration: line-through; text-decoration-color: var(--strike); }
 
+.entry .it-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.entry .it-meta > * { margin-top: 6px; }
+:where(.entry) .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--md-on-surface-variant); }
 .entry .prog {
-  height: 4px; border-radius: var(--shape-full);
-  background: var(--bar-track); overflow: hidden; margin-top: 10px;
+  display: inline-flex; width: 52px; height: 4px; border-radius: var(--shape-full);
+  background: var(--bar-track); overflow: hidden; vertical-align: middle;
 }
 .entry .prog i { display: block; height: 100%; background: var(--md-tertiary); }
 

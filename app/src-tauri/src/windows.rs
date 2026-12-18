@@ -42,17 +42,17 @@ pub fn toggle_main(app: &AppHandle) {
 
 /// 亮出接管窗口。payload 是 JSON，前端监听 `takeover:show` 自己渲染。
 /// 先置顶再聚焦，抢当前屏幕焦点。
-pub fn show_takeover(app: &AppHandle, payload: serde_json::Value) {
+pub fn show_takeover(app: &AppHandle, payload: serde_json::Value) -> Result<(), String> {
+    let w = get(app, "takeover").ok_or("找不到接管窗口")?;
     TAKEOVER_UNLOCKED.store(false, Ordering::SeqCst);
-    if let Some(w) = get(app, "takeover") {
-        let _ = w.emit("takeover:show", payload);
-        #[cfg(desktop)]
-        let _ = w.set_always_on_top(true);
-        let _ = w.show();
-        #[cfg(desktop)]
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    w.emit("takeover:show", payload).map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    let _ = w.set_always_on_top(true);
+    w.show().map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
+    w.unminimize().map_err(|e| e.to_string())?;
+    let _ = w.set_focus();
+    Ok(())
 }
 
 /// 前端处理完了，允许关窗并隐藏
