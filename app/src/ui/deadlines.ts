@@ -9,7 +9,11 @@ const esc = (s: string) =>
     c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'
   ));
 
-export function entryTime(p: Pursuit, u: string, ci: { nextText: string; progressText: string } | null) {
+export function entryTime(p: Pursuit, u: string, ci: { nextText: string; progressText: string } | null, compact = false) {
+  if (compact) {
+    return `${p.strength === 'strong' ? `<span class="str-badge" role="img" aria-label="强提醒">${ICO.bolt(14)}</span>` : ''}
+      <span class="entry-due">${esc(ci ? ci.nextText : dueLabel(p))}</span>`;
+  }
   return `${u === 'none' ? '' : `<i class="udot ${u}"></i>`}
     <span>${esc(ci ? `${ci.nextText} · ${ci.progressText}` : `${dueLabel(p)} · ${staleLabel(p)}`)}</span>
     ${ci ? '<span class="tag">间隔打卡</span>' : ''}

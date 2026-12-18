@@ -1,9 +1,6 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml, stepButton } from './deadlines';
+import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, stepButton } from './deadlines';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
-/**
- * Android 端 M3 界面：默认首页「今日」+ 5 Tab 导航（今日 / 计划 / 待办 / 看板 / 设置）+ 全局 FAB 随手记 Sheet。
- */
 import { invoke } from '@tauri-apps/api/core';
 import { initUpdater, openAbout } from '../about';
 import {
@@ -173,7 +170,6 @@ function shell(): string {
   <section class="m-view" id="v-stats"></section>
   <section class="m-view" id="v-settings"></section>
   <section class="m-view" id="v-detail"></section>
-  <button type="button" class="m-fab" id="m-fab" aria-label="快速记一条">${ICO.add(24)}</button>
   <nav class="m-nav" id="m-nav">
     <button type="button" data-tab="today" class="on">
       <span class="nav-pill">${ICO.today(22)}<span class="nav-badge" id="b-today" hidden></span></span>
@@ -195,10 +191,14 @@ function shell(): string {
       <span class="nav-pill">${ICO.settings(22)}</span>
       <span>设置</span>
     </button>
+    <button type="button" class="m-fab" id="m-fab" aria-label="快速记一条">${ICO.add(24)}</button>
   </nav>`;
 }
 
+let expandedEntry: string | null = null;
+
 function setView(v: View) {
+  expandedEntry = null;
   view = v;
   if (v !== 'detail') lastTab = v;
   const isDetail = v === 'detail';
@@ -233,7 +233,7 @@ function setConn(state: 'connecting' | 'open' | 'closed') {
   txt.textContent = state === 'open' ? '已连接' : state === 'connecting' ? '连接中' : '已断开';
 }
 
-/* ------------------------------------------------------------ 全局 FAB 随手记 Bottom Sheet */
+/* ------------------------------------------------------------ 底栏加号随手记 Bottom Sheet */
 
 function openCaptureSheet() {
   let strength: ReminderStrength = 'weak';
@@ -383,28 +383,38 @@ function renderTodoShell() {
   });
 }
 
-function entryHtml(p: Pursuit): string {
-  const u = warmthOf(p);
-  const isDone = p.status === 'done';
-  const isArchived = p.status === 'archived';
-  const checkin = isCheckinPursuit(p);
+function entryHtml(p: Pursuit, advance?: string): string {
+  const id = esc(p.id);
+  const u = advance ? 'none' : warmthOf(p);
+  const ci = isCheckinPursuit(p) ? checkinSummary(p) : null;
   const actions = rowActions(p.status, p.recurrence);
-  const ci = checkin ? checkinSummary(p) : null;
+  const active = p.status === 'active';
+  const expanded = expandedEntry === p.id;
+  const progress = p.steps.length ? `${p.steps.filter(s => s.state === 'done').length}/${p.steps.length}` : '';
+  const timing = advance ? `<span class="entry-due">${esc(advance)}</span>` : entryTime(p, u, ci, true);
+  const quick = actions.includes('checkin') ? 'checkin' : actions.includes('done') && !p.recurrence ? 'done' : null;
+  const label = ci?.btnLabel ?? '完成';
 
-  return `
-  <article class="entry u-${u}${isDone ? ' done' : ''}" data-open="${esc(p.id)}">
-    <div class="entry-top">${entryTime(p, u, ci)}</div>
-    <div class="txt">${esc(p.text)}</div>
-    <div class="it-meta">
-      ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
-      ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
+  return `<article class="entry u-${u} ${p.status}">
+    <div class="entry-row">
+      <button type="button" class="entry-main" data-open="${id}">
+        <span class="txt">${esc(p.text)}</span>
+        <span class="entry-meta">
+          ${timing}
+          ${ci ? `<span>${esc(ci.progressText)}</span>` : p.recurrence ? '<span>重复</span>' : ''}
+          ${progress ? `<span aria-label="步骤进度 ${progress}">${progress}</span>` : ''}
+          ${p.project ? `<span class="entry-project">${esc(p.project)}</span>` : ''}
+        </span>
+      </button>
+      ${quick ? `<button type="button" class="entry-quick" data-follow="${quick}" data-id="${id}" aria-label="${esc(label)}：${esc(p.text)}">${quick === 'done' ? ICO.done(23) : esc(label)}</button>` : ''}
+      <button type="button" class="entry-toggle" aria-expanded="${expanded}" aria-label="更多操作：${esc(p.text)}" data-expand="${id}">${ICO.chevronDown(19)}</button>
     </div>
-    <div class="acts${p.recurrence && actions.includes('done') ? ' recurring' : ''}">
-      ${actions.map((a) => `<button type="button" class="btn ${a === 'done' || a === 'checkin' ? 'tonal' : a === 'archive' ? 'danger' : 'ghost'}" data-follow="${a}" data-id="${esc(p.id)}">${a === 'done' ? completionLabel(p.recurrence) : (a === 'checkin' && ci ? ci.btnLabel : FOLLOWUP_ACTION_LABEL[a])}</button>`).join('')}
-      ${!isDone && !isArchived ? `
-        <button type="button" class="btn ghost" data-follow="later" data-id="${esc(p.id)}">延期</button>
-        ${checkin ? '' : `<button type="button" class="btn ghost" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`}` : ''}
-      ${isArchived ? `<button type="button" class="btn danger" data-del="${esc(p.id)}">删除</button>` : ''}
+    <div class="entry-actions"${expanded ? '' : ' hidden'}>
+      ${delayTag(p)} ${stepButton(p)}
+      ${active ? `<button type="button" class="btn sm tonal" data-follow="later" data-id="${id}">${ICO.clock(15)}延期</button>
+        ${ci ? '' : `<button type="button" class="btn sm tonal" data-follow="smaller" data-id="${id}">${ICO.split(15)}拆小</button>`}` : ''}
+      ${actions.filter(a => a !== quick).map(a => `<button type="button" class="btn sm ${a === 'archive' ? 'danger' : 'tonal'}" data-follow="${a}" data-id="${id}">${a === 'done' ? completionLabel(p.recurrence) : FOLLOWUP_ACTION_LABEL[a]}</button>`).join('')}
+      ${p.status === 'archived' ? `<button type="button" class="btn sm danger" data-del="${id}">删除</button>` : ''}
     </div>
   </article>`;
 }
@@ -476,8 +486,8 @@ function checkinStripMobile(): string {
   const now = serverNow();
   const items = checkinStrip(allPursuits, now);
   if (!items.length) {
-    return `<div class="m-checkin-bar empty">
-      <span>日常打卡（喝水 / 护眼）</span>
+    return `<div class="m-checkin-bar is-empty">
+      <span>日常打卡</span>
       <button type="button" class="btn sm ghost" data-new-checkin="1">+ 新建打卡</button>
     </div>`;
   }
@@ -503,16 +513,7 @@ function stripHtmlMobile(): string {
   const now = serverNow();
   const strip = advanceStrip(allPursuits, now);
   if (!strip.all) return '';
-  return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${strip.shown.map((p) => `
-    <article class="entry strip" data-open="${esc(p.id)}">
-      <div class="entry-top">${esc(advanceDueLabel(p, now))}</div>
-      <div class="txt">${esc(p.text)}</div>
-      <div class="it-meta">
-        ${delayTag(p)} ${progressHtml(p)} ${stepButton(p)}
-        ${p.project ? `<span class="m-pchip">${esc(p.project)}</span>` : ''}
-      </div>
-      <div class="acts"><button type="button" class="btn tonal" data-follow="done" data-id="${esc(p.id)}">${completionLabel(p.recurrence)}</button></div>
-    </article>`).join('')}
+  return `<div class="m-strip-head">在推进（${strip.all}）· 今天不提醒</div>${strip.shown.map(p => entryHtml(p, advanceDueLabel(p, now))).join('')}
     ${strip.more ? `<div class="m-strip-more">还有 ${strip.more} 条，去计划按日期查看 →</div>` : ''}`;
 }
 
@@ -565,7 +566,7 @@ function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
   const groups = groupMobile(pursuits, kind);
   box.innerHTML = `${checkins}${cards}${groups.map((g) => `
     ${g.title ? `<div class="m-group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="line"></span></div>` : ''}
-    ${g.items.map(entryHtml).join('')}`).join('')}${strip}${tail}`;
+    ${g.items.map(p => entryHtml(p)).join('')}`).join('')}${strip}${tail}`;
 
   bindFollowButtons(box);
   bindNewCheckin(box);
@@ -614,6 +615,18 @@ async function finishStep(id: string, step: string) {
 }
 
 function bindFollowButtons(root: HTMLElement) {
+  const toggles = root.querySelectorAll<HTMLButtonElement>('[data-expand]');
+  toggles.forEach(button => {
+    button.onclick = () => {
+      expandedEntry = expandedEntry === button.dataset.expand ? null : button.dataset.expand!;
+      toggles.forEach(toggle => {
+        const open = expandedEntry === toggle.dataset.expand;
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.closest('.entry')!.querySelector<HTMLElement>('.entry-actions')!.hidden = !open;
+      });
+      button.closest('.entry')!.scrollIntoView({ block: 'nearest' });
+    };
+  });
   root.querySelectorAll<HTMLElement>('[data-next]').forEach(b => {
     b.onclick = ev => {
       ev.stopPropagation();
@@ -1244,6 +1257,7 @@ function renderSettings() {
     </div>
     <div class="set-group">
       <h3>推进节奏${isLocal() ? '（仅本机）' : '（跨设备同步）'}</h3>
+      <div class="set-val">点底栏加号快速记一条。点待办标题查看详情，点右侧箭头展开更多操作。</div>
       <div class="set-field"><label>逾期多少天自动归档</label><input class="input" id="pf-archive-days" type="number" min="1" value="${s.archiveAfterDays}"></div>
       <div class="set-field"><label>每日聚焦时刻</label><input class="input" id="pf-focus" type="time" value="${minText(s.focusAtMin)}"></div>
       <div class="set-field"><label>静音开始</label><input class="input" id="pf-quiet-start" type="time" value="${minText(s.quietStartMin)}"></div>

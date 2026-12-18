@@ -131,7 +131,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 
 .list-scroll {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  padding: 10px 14px calc(104px + env(safe-area-inset-bottom));
+  padding: 6px 16px 24px; scrollbar-width: none;
 }
 
 .m-group {
@@ -191,68 +191,47 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   font-size: 12px; font-weight: 600; color: var(--md-on-surface-muted);
 }
 .m-strip-more { padding: 6px 2px 0; font-size: 11.5px; color: var(--md-on-surface-muted); }
-.entry.strip { background: var(--md-surface-container-low); }
-.entry.strip .entry-top { color: var(--md-on-surface-muted); font-weight: 400; }
-.entry.strip .prog i { background: var(--md-on-surface-muted); }
-.entry.strip .acts .btn { width: auto; min-width: 96px; }
-
 .m-today-tail { display: flex; align-items: center; gap: 8px; padding: 14px 2px 0; font-size: 11.5px; color: var(--md-on-surface-muted); }
 .m-today-tail .m-link { margin-left: auto; }
 
-/* ---------- M3 推进项卡片 ---------- */
-.entry {
-  background-color: var(--md-surface-container-low);
-  border: 1px solid var(--md-outline-variant);
-  border-radius: var(--shape-md);
-  padding: 14px 14px 12px;
-  margin-bottom: 10px;
-  transition: background-color .12s var(--ease);
+.entry { scroll-margin-bottom: 8px; }
+.entry + .entry { border-top: 1px solid var(--md-outline-variant); }
+.entry-row { display: flex; align-items: center; }
+.entry-row button {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 48px; min-width: 44px; padding: 0;
+  background: transparent; border: 0; color: var(--md-on-surface-muted);
 }
-.entry:active { background-color: var(--md-surface-container); }
-
-
-.entry-top {
-  font-family: var(--mono); font-size: 11.5px; color: var(--md-on-surface-muted);
-  margin-bottom: 3px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+.entry-row button:active { background: var(--md-surface-container); }
+.entry-row .entry-main {
+  flex: 1; min-width: 0; flex-direction: column; gap: 5px;
+  align-items: stretch; text-align: left; padding: 12px 4px 12px 2px;
 }
-.entry.u-close .entry-top { color: var(--warn-text); }
-.entry.u-due .entry-top, .entry.u-over .entry-top { color: var(--md-primary); font-weight: 600; }
-
-.udot { width: 6px; height: 6px; border-radius: var(--shape-full); flex: none; }
-.udot.soon { background: var(--dot-soon); }
-.udot.close { background: var(--dot-close); }
-.udot.due, .udot.over { background: var(--md-primary); }
-.udot.due { animation: breathe 2.6s ease-in-out infinite; }
-@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
-
-.str-badge {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 1px 7px; border-radius: var(--shape-full);
-  background: var(--md-primary-container); color: var(--md-on-primary-container);
-  font-family: var(--sans); font-size: 10.5px; font-weight: 600;
-}
-
 .entry .txt {
-  font-size: 16px; font-weight: 500; line-height: 1.45;
-  word-break: break-word; color: var(--md-on-surface);
+  color: var(--md-on-surface); font-size: 16px; line-height: 1.4; font-weight: 500;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
 }
-.entry.done .txt { color: var(--md-on-surface-muted); text-decoration: line-through; text-decoration-color: var(--strike); }
-
-.entry .it-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.entry .it-meta > * { margin-top: 6px; }
-:where(.entry) .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--md-on-surface-variant); }
-.entry .prog {
-  display: inline-flex; width: 52px; height: 4px; border-radius: var(--shape-full);
-  background: var(--bar-track); overflow: hidden; vertical-align: middle;
+.entry.done .txt { color: var(--md-on-surface-muted); text-decoration: line-through; }
+.entry-meta {
+  display: flex; align-items: center; gap: 7px; white-space: nowrap; overflow: hidden;
+  font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums;
 }
-.entry .prog i { display: block; height: 100%; background: var(--md-tertiary); }
-
-.entry .acts {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
-  gap: 8px; margin-top: 12px;
+.entry-meta > span + span:not(.entry-due)::before { content: "·"; margin-right: 7px; }
+.entry-meta > span { flex: none; }
+.entry-meta .entry-project { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.str-badge { display: inline-flex; color: var(--md-primary); }
+.entry.u-close .entry-due { color: var(--warn-text); }
+.entry.u-due .entry-due, .entry.u-over .entry-due { color: var(--md-primary); }
+.entry-row .entry-quick { color: var(--md-on-surface-variant); font-size: 14px; }
+.entry-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.entry-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 0 2px 12px;
 }
-.entry .acts.recurring { grid-template-columns: max-content 1fr 1fr; }
-.entry .acts .btn { width: 100%; min-height: 40px; padding: 0 10px; font-size: 13.5px; }
+.entry-actions .btn.sm { min-height: 44px; margin: 0; padding: 0 9px; }
+.entry-actions .btn.next-action { flex: 1 1 150px; min-width: 0; justify-content: flex-start; }
+.entry-actions .tag { width: 100%; font-size: 12px; color: var(--md-on-surface-variant); }
 
 .empty {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -265,14 +244,9 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .empty b { font-size: 16px; color: var(--md-on-surface); }
 
 /* ---------- M3 FAB（全局快速记） ---------- */
-.m-fab {
-  position: fixed; right: 18px;
-  bottom: calc(82px + env(safe-area-inset-bottom));
-  width: 56px; height: 56px; border-radius: var(--shape-lg);
-  background: var(--md-primary); color: var(--md-on-primary);
-  display: grid; place-items: center;
-  box-shadow: var(--elev-3); z-index: 40;
-  transition: transform .14s var(--ease), opacity .14s var(--ease);
+.m-nav .m-fab {
+  flex: none; align-self: center; width: 48px; min-height: 48px; margin: 0 6px;
+  border-radius: var(--shape-md); background: var(--md-primary); color: var(--md-on-primary);
 }
 .m-fab:active { transform: scale(.94); }
 
@@ -442,12 +416,12 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
 }
 .m-nav button {
-  flex: 1; min-height: 56px;
+  min-width: 0; flex: 1; min-height: 56px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   color: var(--md-on-surface-variant); font-size: 11px; font-weight: 500;
 }
 .m-nav .nav-pill {
-  position: relative; width: 54px; height: 32px; border-radius: var(--shape-full);
+  position: relative; width: min(54px, 100%); height: 32px; border-radius: var(--shape-full);
   display: grid; place-items: center;
   transition: background .16s var(--ease), color .16s var(--ease);
 }
@@ -553,7 +527,6 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .mt-foot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .udot.due { animation: none !important; }
   /* 警示条是强提醒主信号，跟桌面一致：减少动态效果也继续滚 */
   .mt-warn-run { animation: mt-warn-slide var(--mt-warn-dur, 14s) linear infinite !important; }
 }
@@ -609,11 +582,12 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   margin-bottom: 12px; padding: 10px 12px; border-radius: var(--shape-md);
   background: var(--md-surface-container-low); border: 1px solid var(--md-outline-variant);
 }
-.m-checkin-bar.empty {
+.m-checkin-bar.is-empty {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 6px 10px; background: transparent; border-style: dashed;
+  padding: 0; background: transparent; border: none; margin-bottom: 0;
   font-size: 12.5px; color: var(--muted);
 }
+.m-checkin-bar.is-empty .btn { min-height: 44px; border: 0; padding: 0 4px; }
 .m-checkin-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted);
