@@ -34,14 +34,14 @@ import '../styles-mobile.css';
 const app = document.getElementById('app')!;
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
-type Tab = 'today' | 'plan' | 'todo' | 'stats' | 'settings';
+type Tab = 'today' | 'plan' | 'stats' | 'settings';
 type View = Tab | 'detail';
-type TodoFilter = 'todo' | 'done' | 'archived';
+type PlanFilter = 'plan' | 'done' | 'archived';
 
 let platform: ClientPlatform = 'android';
 let view: View = 'today';
 let lastTab: Tab = 'today';
-let todoFilter: TodoFilter = 'todo';
+let planFilter: PlanFilter = 'plan';
 let rt: Realtime | null = null;
 let nativePush = false;
 let allPursuits: Pursuit[] = [];
@@ -150,7 +150,6 @@ function toast(msg: string) {
 const TAB_TITLE: Record<Tab, string> = {
   today: '今日待办',
   plan: '计划',
-  todo: '全部待办',
   stats: '推进看板',
   settings: '设置',
 };
@@ -167,7 +166,6 @@ function shell(): string {
   </header>
   <section class="m-view" id="v-today"></section>
   <section class="m-view" id="v-plan"></section>
-  <section class="m-view" id="v-todo"></section>
   <section class="m-view" id="v-stats"></section>
   <section class="m-view" id="v-settings"></section>
   <section class="m-view" id="v-detail"></section>
@@ -179,10 +177,6 @@ function shell(): string {
     <button type="button" data-tab="plan">
       <span class="nav-pill">${ICO.plan(22)}<span class="nav-badge" id="b-plan" hidden></span></span>
       <span>计划</span>
-    </button>
-    <button type="button" data-tab="todo">
-      <span class="nav-pill">${ICO.todo(22)}</span>
-      <span>待办</span>
     </button>
     <button type="button" data-tab="stats">
       <span class="nav-pill">${ICO.stats(22)}</span>
@@ -219,8 +213,7 @@ function setView(v: View) {
   document.getElementById(`v-${v}`)?.classList.add('on');
 
   if (v === 'today') { renderTodayShell(); void loadList('today'); }
-  if (v === 'plan') { renderPlanShell(); void loadList('plan'); }
-  if (v === 'todo') { renderTodoShell(); void loadList(todoFilter); }
+  if (v === 'plan') { renderPlanShell(); void loadList(planFilter); }
   if (v === 'stats') void renderMobileStats();
   if (v === 'settings') renderSettings();
   if (v === 'detail') renderDetail();
@@ -350,7 +343,7 @@ function openCaptureSheet() {
   setTimeout(() => input.focus(), 60);
 }
 
-/* ------------------------------------------------------------ 列表（今日 / 全部待办） */
+/* ------------------------------------------------------------ 列表（今日 / 计划） */
 
 function renderTodayShell() {
   const host = document.getElementById('v-today')!;
@@ -361,25 +354,18 @@ function renderTodayShell() {
 
 function renderPlanShell() {
   const host = document.getElementById('v-plan')!;
-  if (!host.querySelector('#plan-scroll')) {
-    host.innerHTML = '<div class="list-scroll" id="plan-scroll"></div>';
-  }
-}
-
-function renderTodoShell() {
-  const host = document.getElementById('v-todo')!;
   host.innerHTML = `
   <div class="chip-bar">
-    <button type="button" class="f-chip ${todoFilter === 'todo' ? 'on' : ''}" data-filter="todo">未完成</button>
-    <button type="button" class="f-chip ${todoFilter === 'done' ? 'on' : ''}" data-filter="done">已完成</button>
-    <button type="button" class="f-chip ${todoFilter === 'archived' ? 'on' : ''}" data-filter="archived">已归档</button>
+    <button type="button" class="f-chip ${planFilter === 'plan' ? 'on' : ''}" data-plan-filter="plan">未完成</button>
+    <button type="button" class="f-chip ${planFilter === 'done' ? 'on' : ''}" data-plan-filter="done">已完成</button>
+    <button type="button" class="f-chip ${planFilter === 'archived' ? 'on' : ''}" data-plan-filter="archived">已归档</button>
   </div>
-  <div class="list-scroll" id="todo-scroll"></div>`;
-  host.querySelectorAll<HTMLElement>('[data-filter]').forEach((b) => {
+  <div class="list-scroll" id="plan-scroll"></div>`;
+  host.querySelectorAll<HTMLElement>('[data-plan-filter]').forEach((b) => {
     b.onclick = () => {
-      todoFilter = b.dataset.filter as TodoFilter;
-      renderTodoShell();
-      void loadList(todoFilter);
+      planFilter = b.dataset.planFilter as PlanFilter;
+      renderPlanShell();
+      void loadList(planFilter);
     };
   });
 }
@@ -420,7 +406,7 @@ function entryHtml(p: Pursuit, advance?: string): string {
   </article>`;
 }
 
-function groupMobile(list: Pursuit[], kind: 'today' | 'plan' | TodoFilter): Array<{ title: string; hot?: boolean; items: Pursuit[] }> {
+function groupMobile(list: Pursuit[], kind: 'today' | PlanFilter): Array<{ title: string; hot?: boolean; items: Pursuit[] }> {
   if (kind === 'done' || kind === 'archived') return [{ title: '', items: list }];
   return groupForView(list, kind === 'today' ? 'today' : 'plan');
 }
@@ -543,13 +529,13 @@ function bindNewCheckin(box: HTMLElement) {
   });
 }
 
-function renderEntries(kind: 'today' | 'plan' | TodoFilter) {
-  const box = document.getElementById(kind === 'today' ? 'today-scroll' : kind === 'plan' ? 'plan-scroll' : 'todo-scroll');
+function renderEntries(kind: 'today' | PlanFilter) {
+  const box = document.getElementById(kind === 'today' ? 'today-scroll' : 'plan-scroll');
   if (!box) return;
   const checkins = kind === 'today' ? checkinStripMobile() : '';
   if (!pursuits.length) {
     const emptyText = {
-      today: '今日无到期事项', plan: '暂无计划', done: '暂无已完成事项', archived: '暂无归档', todo: '暂无待办',
+      today: '今日无到期事项', plan: '暂无计划', done: '暂无已完成事项', archived: '暂无归档',
     }[kind];
     const bridge = kind === 'today' ? todayBridgeMobile() : '';
     const strip = kind === 'today' ? stripHtmlMobile() : '';
@@ -659,7 +645,7 @@ function bindFollowButtons(root: HTMLElement) {
   });
 }
 
-async function loadList(kind: 'today' | 'plan' | TodoFilter) {
+async function loadList(kind: 'today' | PlanFilter) {
   try {
     allPursuits = await api.allPursuits();
     pursuits = [...filterForView(allPursuits, kind)].sort((a, b) =>
@@ -1490,8 +1476,8 @@ async function refresh() {
       bp.hidden = c.todo <= 0;
       bp.textContent = c.todo > 99 ? '99+' : String(c.todo);
     }
-    if (view === 'today' || view === 'plan' || view === 'todo') {
-      const kind = view === 'today' ? 'today' : view === 'plan' ? 'plan' : todoFilter;
+    if (view === 'today' || view === 'plan') {
+      const kind = view === 'today' ? 'today' : planFilter;
       pursuits = [...filterForView(allPursuits, kind)].sort((a, b) =>
         (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
       renderEntries(kind);
@@ -1689,8 +1675,7 @@ function boot() {
     proximityTimer = window.setTimeout(() => {
       if (document.hidden) { proximityTimer = null; return; }
       if (view === 'today') renderEntries('today');
-      else if (view === 'plan') renderEntries('plan');
-      else if (view === 'todo') renderEntries(todoFilter);
+      else if (view === 'plan') renderEntries(planFilter);
       tick();
     }, near ? 20_000 : 60_000);
   };

@@ -29,7 +29,7 @@ export {
 } from '../../shared/types';
 export { checkinCountToday, DEFAULT_INTERVAL_MIN, DEFAULT_INTERVAL_WINDOWS } from '../../shared/policy';
 
-export type PursuitView = 'today' | 'plan' | 'todo' | 'done' | 'archived';
+export type PursuitView = 'today' | 'plan' | 'done' | 'archived';
 export type Urgency = 'none' | 'soon' | 'close' | 'due' | 'over';
 
 export interface PursuitGroup {
@@ -131,7 +131,7 @@ export function filterForView(
       p.status !== 'done' && p.status !== 'archived' && !isCheckinPursuit(p) &&
       p.dueAt !== null && p.dueAt <= end.getTime());
   }
-  if (view === 'plan' || view === 'todo') {
+  if (view === 'plan') {
     return list.filter((p) => p.status !== 'done' && p.status !== 'archived');
   }
   return list.filter((p) => p.status === view);
@@ -421,14 +421,14 @@ export const api = {
   focus: () => req<FocusResult>('/focus'),
 
   /**
-   * todo = 所有未完成（inbox/active/paused）；today = 其中今天到期或逾期的。
+   * plan = 所有未完成（inbox/active/paused）；today = 其中今天到期或逾期的。
    * 今日不再单独走 focus 接口，直接按 dueAt 过滤同一份数据。
    */
   pursuits: async (view: PursuitView) => {
     const { pursuits } = await req<{ pursuits: Pursuit[] }>('/pursuits');
     const isOpen = (p: Pursuit) => p.status !== 'done' && p.status !== 'archived';
     let list: Pursuit[];
-    if (view === 'todo' || view === 'today' || view === 'plan') {
+    if (view === 'today' || view === 'plan') {
       list = pursuits.filter(isOpen);
       if (view === 'today') {
         const end = new Date(serverNow());

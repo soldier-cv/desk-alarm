@@ -86,7 +86,6 @@ type View = PursuitView | 'calendar' | 'mystats' | 'dashboard' | 'tokens' | 'set
 const VIEWS: Record<View, string> = {
   today: '今日待办',
   plan: '计划',
-  todo: '全部待办',
   calendar: '工作日历',
   done: '已完成',
   archived: '已归档',
@@ -767,7 +766,6 @@ function renderSidebar() {
   const nav: Array<[View, string, string, number, boolean]> = [
     ['today', '今日待办', ICO.today(19), state.counts?.today ?? 0, overdueCount > 0],
     ['plan', '计划', ICO.plan(19), state.counts?.todo ?? 0, false],
-    ['todo', '全部待办', ICO.todo(19), state.counts?.todo ?? 0, false],
     ['calendar', '工作日历', ICO.calendar(19), 0, false],
     ['mystats', '推进看板', ICO.stats(19), 0, false],
     ['done', '已完成', ICO.done(19), countOf('done'), false],
@@ -834,7 +832,7 @@ function rowHtml(p: Pursuit): string {
 
 function groupPursuits(list: Pursuit[]): PursuitGroup[] {
   if (state.view === 'done' || state.view === 'archived') return [{ title: '', items: list }];
-  return groupForView(list, state.view === 'plan' || state.view === 'todo' ? 'plan' : 'today');
+  return groupForView(list, state.view === 'plan' ? 'plan' : 'today');
 }
 
 function projectCards(list: Pursuit[]): string {
@@ -1015,7 +1013,6 @@ function renderList() {
   const emptyCopy: Partial<Record<View, [string, string]>> = {
     today: [ICO.today(24), '今日无到期事项'],
     plan: [ICO.plan(24), '暂无计划'],
-    todo: [ICO.todo(24), '暂无待办'],
     done: [ICO.done(24), '暂无已完成事项'],
     archived: [ICO.archive(24), '暂无归档'],
   };
@@ -1188,7 +1185,7 @@ function renderAll() {
   if (!document.getElementById('list')) return;
   const isFullPage = state.view === 'settings' || state.view === 'calendar' ||
     state.view === 'mystats' || state.view === 'dashboard' || state.view === 'tokens';
-  const showCapture = state.view === 'today' || state.view === 'todo';
+  const showCapture = state.view === 'today' || state.view === 'plan';
   const capBar = document.getElementById('capture-bar');
   if (capBar) capBar.hidden = !showCapture;
 
@@ -2051,7 +2048,7 @@ function onListClick(ev: Event) {
   const next = t.closest<HTMLElement>('[data-next]');
   if (next) { void finishStep(next.dataset.id!, next.dataset.next!); return; }
   const review = t.closest<HTMLElement>('[data-review]');
-  if (review) { void setViewAsync('todo', review.dataset.review!).then(() => selectPursuit(review.dataset.review!)); return; }
+  if (review) { void setViewAsync('plan', review.dataset.review!).then(() => selectPursuit(review.dataset.review!)); return; }
   const del = t.closest<HTMLElement>('[data-del]');
   if (del) { void confirmAndDelete(del.dataset.del!); return; }
   const fa = t.closest<HTMLElement>('[data-follow]');

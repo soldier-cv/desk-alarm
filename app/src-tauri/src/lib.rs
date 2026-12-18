@@ -11,7 +11,6 @@ mod tray;
 use tauri::{Listener, Manager};
 #[cfg(desktop)]
 use tauri_plugin_autostart::MacosLauncher;
-#[cfg(desktop)]
 use tauri_plugin_opener::init as opener_init;
 
 /// 开机自启要带的参数。带这个参数启动时不弹主窗口，直接进托盘
@@ -28,7 +27,8 @@ fn started_minimized() -> bool {
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(opener_init());
 
     // 桌面专属插件在移动端要么没实现要么行为不对，用 cfg 隔开
     #[cfg(desktop)]
@@ -41,7 +41,6 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        .plugin(opener_init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -152,7 +151,6 @@ pub fn run() {
             commands::ping,
             commands::machine_id,
             commands::platform,
-            #[cfg(desktop)]
             commands::open_external,
             #[cfg(desktop)]
             commands::set_autostart,

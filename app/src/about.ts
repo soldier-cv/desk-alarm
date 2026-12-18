@@ -410,7 +410,7 @@ async function downloadApk(r: UpdateResult): Promise<void> {
         text = '请先允许「安装未知应用」后重试';
       } else if (/RECEIVER_EXPORTED|RECEIVER_NOT_EXPORTED/i.test(msg)) {
         // 旧版客户端自身缺导出标志，应用内更新救不了自己，只能手动覆盖一次
-        text = '当前版本应用内更新不可用，请到上方发行页手动下载同签名 APK 覆盖安装';
+        text = '当前版本应用内更新不可用，请点上方发行页在浏览器中打开并手动下载同签名 APK 覆盖安装';
       } else if (/下载|超时|尚未完成|下载目录|http\/https/.test(msg)) {
         text = '下载失败：' + msg;
       } else {
@@ -561,7 +561,7 @@ export function openAbout(): void {
       </div>
       <div class="abt-body">
         <div class="abt-links">
-          ${RELEASES.map((r) => `<a href="${r.url}" target="_blank" rel="noreferrer" data-url="${r.url}">${esc(r.label)}</a>`).join('')}
+          ${RELEASES.map((r) => `<a href="${r.url}" target="_blank" rel="noreferrer" data-url="${r.url}" title="在系统浏览器中打开">${esc(r.label)}</a>`).join('')}
         </div>
         <div class="abt-update">
           <div class="abt-sec-head">
@@ -598,9 +598,11 @@ export function openAbout(): void {
   overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAbout(); });
   overlay.querySelectorAll<HTMLAnchorElement>('a[data-url]').forEach((a) => {
     a.addEventListener('click', (e) => {
-      if (hasTauri() && !isAndroid()) {
+      if (hasTauri()) {
         e.preventDefault();
-        void invoke('open_external', { url: a.dataset.url });
+        void invoke('open_external', { url: a.dataset.url }).catch((err) => {
+          if (statusEl) statusEl.textContent = '无法打开浏览器：' + msgOf(err);
+        });
       }
     });
   });

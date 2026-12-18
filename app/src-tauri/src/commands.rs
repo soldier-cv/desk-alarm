@@ -9,7 +9,6 @@ use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
 #[cfg(desktop)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-#[cfg(desktop)]
 use tauri_plugin_opener::OpenerExt;
 
 use crate::windows;
@@ -130,8 +129,7 @@ pub fn hide_capture(app: AppHandle) {
     windows::hide_capture(&app);
 }
 
-/// 打开链接。用户在提醒里点了「打开链接」时用，走系统默认浏览器。
-#[cfg(desktop)]
+/// 打开链接。用户在提醒或关于页点链接时用，走系统默认浏览器；Android 也走系统 Intent。
 #[tauri::command]
 pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     // 只放行 http/https，挡掉 file: 和 javascript:

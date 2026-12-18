@@ -8,10 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 ## [Unreleased]
 
 - 桌面条目保留步骤进度，不显示「下一步」操作；桌面和 Android 的编辑页显示保存状态，「完成事项」不是保存。
+- 合并重复的「全部待办」到「计划」：桌面侧栏移除「全部待办」，保留带项目汇总与时间分组的「计划」；Android 底栏改为 今日 / 计划 / 看板 / 设置，计划页内嵌 未完成 / 已完成 / 已归档 筛选。
 
 ### Changed
 - 桌面强提醒仅接受点击或点按，避免弹窗抢焦点时回车误完成或签到。
 - 桌面和 Android 的头像按账号固定暖色系，切换主题时保持色相。桌面侧栏和 Android 顶栏的品牌标志去掉黑底。
+
+### Fixed
+- Android 的发行页链接改用系统浏览器打开（`open_external` 与 `opener` 插件在 Android 同样可用），应用内更新不可用时可从发行页在浏览器手动下载 APK，不再受 WebView 内无法下载的限制。
 
 ## [v2.8.1] - 2026-12-18
 

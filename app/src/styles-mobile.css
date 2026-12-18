@@ -105,7 +105,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .m-view { flex: 1; min-height: 0; display: none; flex-direction: column; }
 .m-view.on { display: flex; }
 
-/* Filter Chips 筛选栏（待办页） */
+/* Filter Chips 筛选栏（计划页：未完成 / 已完成 / 已归档） */
 .chip-bar {
   flex: none; display: flex; gap: 8px; overflow-x: auto;
   padding: 10px 14px; border-bottom: 1px solid var(--md-outline-variant);
@@ -400,7 +400,7 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .probe.ok { color: var(--md-tertiary); }
 .probe.bad { color: var(--md-error); }
 
-/* ---------- M3 Navigation Bar（5 Tab + 药丸选中指示器） ---------- */
+/* ---------- M3 Navigation Bar（4 Tab + 药丸选中指示器） ---------- */
 .m-nav {
   flex: none; display: flex;
   background: var(--md-surface-container-low);

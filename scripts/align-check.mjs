@@ -117,7 +117,7 @@ ok('月末钳位', /setDayClamped|lastDay|Math\.min\(.*getDate/.test(src.policy)
 ok('按截止时间排序、逾期在前', /sort\(byDue\)/.test(src.drive) && /function byDue/.test(src.policy));
 
 console.log('\n客户端今日推进');
-ok('待办/今日待办分视图', /'todo'/.test(src.api) && /'today'/.test(src.api) && /今日待办/.test(src.main));
+ok('计划/今日待办分视图', /'plan'/.test(src.api) && /'today'/.test(src.api) && /今日待办/.test(src.main));
 ok('今日按截止时间从近到远', /dueAt \!== null && p\.dueAt <= end/.test(src.api));
 ok('临近四档使用圆点，卡片无左侧色条', ['soon', 'close', 'due', 'over'].every(
   level => src.styles.includes('.udot.' + level)) && !/inset [34]px 0 0 var\(--u-bar-/.test(src.styles));
