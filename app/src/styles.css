@@ -235,10 +235,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   width: 8px; height: 8px; flex: none; border-radius: var(--shape-full);
   background: var(--md-primary); box-shadow: 0 0 0 3px var(--state-primary-tint);
 }
-.sb-logo {
-  width: 24px; height: 24px; flex: none;
-  background: url('../src-tauri/icons/32x32.png') center/contain no-repeat;
-}
 .sb-brand b { font-size: 15px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .sb-brand .sp { flex: 1; }
 .sb-collapse { flex: none; }
@@ -302,11 +298,9 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   padding: 2px; border-radius: var(--shape-sm); cursor: pointer;
 }
 .sb-user-id:hover { background: var(--state-hover); }
-.sb-avatar {
-  width: 28px; height: 28px; border-radius: var(--shape-full); flex: none;
-  background: var(--md-secondary-container); color: var(--md-on-secondary-container);
-  display: grid; place-items: center; font-size: 12px; font-weight: 700;
-}
+.sb-user-id .account-avatar, #set-users .account-avatar { width: 28px; height: 28px; font-size: 12px; }
+#set-users .dev-row { flex-wrap: wrap; }
+#set-users .dev-row b { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .sb-user-name {
   flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -330,7 +324,7 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 .app.rail .sb-user-name { display: none; }
 .app.rail .sb-brand { justify-content: center; padding: 4px 0 10px; }
 .app.rail .sb-brand .sp { display: none; }
-.app.rail .sb-brand .sb-logo { display: none; }
+.app.rail .sb-brand .brand-mark { display: none; }
 .app.rail .nav { width: 48px; height: 40px; padding: 0; justify-content: center; margin: 0 auto; }
 .app.rail .sb-user-row { flex-direction: column; padding: 4px 0; }
 .app.rail .sb-tools { flex-direction: column; }
@@ -789,11 +783,6 @@ select.input option { background: var(--md-surface-container-high); color: var(-
 }
 .set-card h2 { font-size: 15px; font-weight: 650; margin-bottom: 12px; }
 .set-user-card { display: flex; align-items: center; gap: 14px; }
-.su-avatar {
-  width: 48px; height: 48px; border-radius: var(--shape-full); flex: none;
-  background: var(--md-primary-container); color: var(--md-on-primary-container);
-  display: grid; place-items: center; font-size: 18px; font-weight: 700;
-}
 .su-info { min-width: 0; }
 .su-info b { font-size: 16px; font-weight: 650; }
 .su-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--md-on-surface-muted); }
@@ -944,7 +933,7 @@ select.input option { background: var(--md-surface-container-high); color: var(-
   .app:not(.drawer-open) .sb-user-name { display: none; }
   .app:not(.drawer-open) .sb-brand { justify-content: center; padding: 4px 0 10px; }
   .app:not(.drawer-open) .sb-brand .sp { display: none; }
-  .app:not(.drawer-open) .sb-brand .sb-logo { display: none; }
+  .app:not(.drawer-open) .sb-brand .brand-mark { display: none; }
   .app:not(.drawer-open) .nav { width: 48px; height: 40px; padding: 0; justify-content: center; margin: 0 auto; }
   .app:not(.drawer-open) .sb-user-row { flex-direction: column; padding: 4px 0; }
   .app:not(.drawer-open) .sb-tools { flex-direction: column; }

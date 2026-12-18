@@ -88,10 +88,6 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   background: var(--md-surface);
   border-bottom: 1px solid var(--md-outline-variant);
 }
-.m-top .logo {
-  width: 24px; height: 24px; flex: none;
-  background: url('../src-tauri/icons/32x32.png') center/contain no-repeat;
-}
 .m-top b { font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
 .m-top .sp { flex: 1; }
 .m-conn {
@@ -399,11 +395,6 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .set-row .sub { font-size: 12.5px; color: var(--md-on-surface-muted); margin-top: 2px; }
 .set-val { color: var(--md-on-surface-muted); font-size: 13px; }
 .who { display: flex; align-items: center; gap: 14px; }
-.who .avatar {
-  width: 48px; height: 48px; border-radius: var(--shape-full);
-  background: var(--md-primary-container); color: var(--md-on-primary-container);
-  display: grid; place-items: center; font-weight: 700; font-size: 19px;
-}
 .probe { font-size: 12.5px; margin-top: 7px; min-height: 18px; color: var(--md-on-surface-muted); }
 .probe.ok { color: var(--md-tertiary); }
 .probe.bad { color: var(--md-error); }

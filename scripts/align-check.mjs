@@ -193,7 +193,7 @@ ok('强提醒条目有 ⚡ 徽标', [src.main, mobileSrc].every(s => /entryTime\
 ok('连接状态显示在设置页服务端地址处', /id="set-conn"/.test(src.main) && !/id="sdot"/.test(src.main) && !/conn-dot/.test(src.main));
 ok('捕获输入框图标与输入框同量级', /ICO\.add\(24\)/.test(src.main) && /ICO\.add\(24\)/.test(read('app/src/ui/capture.ts')));
 ok('更新入口移到左上品牌位', /id="btn-brand"/.test(src.main) && /id="update-dot"/.test(src.main) && !/id="btn-update"/.test(src.main) && /'#btn-brand'[^\n]*openAbout\(\)/.test(src.main));
-ok('设置页顶部显示当前用户信息', /set-user-card/.test(src.main) && /su-avatar/.test(src.styles));
+ok('设置页顶部显示当前用户信息', /set-user-card/.test(src.main) && /avatar\(user.id, user.username\)/.test(src.main));
 ok('头像进入当前用户设置', /id="btn-user"/.test(src.main) && /#btn-user'\)\.onclick = \(\) => setView\('settings'\)/.test(src.main));
 ok('侧栏底部只留配色与退出', /sb-tools[\s\S]{0,300}id="btn-theme"[\s\S]{0,300}id="btn-logout"/.test(src.main) && !/id="btn-update"/.test(src.main));
 ok('中文时段词能解析', /applyPeriod\(/.test(src.api) && ['上午','中午','下午','晚上','凌晨'].every(word => read('app/src/time-period.ts').includes(word)));

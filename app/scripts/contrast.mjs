@@ -56,6 +56,10 @@ for (const [name, t] of palettes) {
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(28)} ${fg} on ${bg}  ${r.toFixed(2)}:1  (需 ${min})`);
   };
 
+  for (const key of ['avatar-apricot', 'avatar-honey', 'avatar-rose', 'avatar-clay']) {
+    text(key, t['avatar-ink'], 4.5, t[key]);
+  }
+
   const ui = (label, fg, bg = BG, min = 3) => {
     const r = ratio(fg, bg);
     const ok = r >= min;

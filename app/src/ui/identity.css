@@ -1,0 +1,9 @@
+.account-avatar {
+  width: 48px; height: 48px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 18px; font-weight: 700;
+  background: var(--avatar-apricot); color: var(--avatar-ink);
+}
+.account-avatar[data-tone="honey"] { background: var(--avatar-honey); }
+.account-avatar[data-tone="rose"] { background: var(--avatar-rose); }
+.account-avatar[data-tone="clay"] { background: var(--avatar-clay); }
+.brand-mark { display: flex; flex: none; color: var(--brand-orange); }

@@ -29,6 +29,7 @@ import {
 import { checkinSummary, friendlyScheduleError, mountWorkCalendar, openCreateCheckinDialog } from './calendar-panel';
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
+import { avatar } from './identity';
 import { THEMES, applyTheme, loadTheme, saveTheme } from '../theme';
 import { openConfirmDialog, openDateTimePicker, openDropdown, openStepsDialog, openTimePicker } from '../widgets';
 import '../styles.css';
@@ -500,7 +501,7 @@ function renderShell() {
     <aside class="sidebar">
       <div class="sb-brand">
         <button type="button" class="sb-brand-id" id="btn-brand" title="关于 DeskAlarm / 检查更新">
-          <span class="sb-logo"></span>
+          <span class="brand-mark">${ICO.brand()}</span>
           <b>DeskAlarm</b>
           <i class="update-dot" id="update-dot" hidden></i>
         </button>
@@ -517,7 +518,7 @@ function renderShell() {
         </button>` : ''}
         <div class="sb-user-row">
           <div class="sb-user-id" id="btn-user" title="当前用户设置">
-            <div class="sb-avatar">${esc(userName.slice(0, 1).toUpperCase())}</div>
+            ${avatar(u?.id, userName)}
             <span class="sb-user-name" title="${esc(userName)}">${esc(userName)}</span>
           </div>
           <div class="sb-tools">
@@ -1255,7 +1256,7 @@ function renderSettingsView(box: HTMLElement) {
   const cb = closeBehavior();
   const userCard = user ? `
     <section class="set-card set-user-card">
-      <div class="su-avatar">${esc(user.username.slice(0, 1).toUpperCase())}</div>
+      ${avatar(user.id, user.username)}
       <div class="su-info">
         <b>${esc(user.username)}</b>
         <div class="su-meta">
@@ -1271,7 +1272,7 @@ function renderSettingsView(box: HTMLElement) {
     ${userCard}
     <section class="set-card">
       <h2>常规与外观</h2>
-      <div class="set-row"><div><b>配色主题</b><small>当前：<span id="set-theme"></span></small></div>
+      <div class="set-row"><div><b>配色主题</b><small>当前：<span id="set-theme"></span><br>头像颜色跟随账号，切换主题时调整明暗。</small></div>
         <button type="button" class="btn sm tonal" id="set-theme-btn"></button></div>
       <div class="set-row"><div><b>服务端地址</b><small>${esc(loadConfig().baseUrl || '未配置')} · <span id="set-conn" class="set-conn">连接中…</span> · 换地址会清掉当前登录</small></div>
         <button type="button" class="btn sm tonal" id="set-server">切换服务端</button></div>
@@ -1525,7 +1526,7 @@ async function reloadUsers() {
     const me = loadConfig().user?.id;
     box.innerHTML = users.map((u) => `
       <div class="dev-row">
-        <b>${esc(u.username)}</b><span>${u.role === 'admin' ? '管理员' : '普通用户'}</span>
+        <b>${avatar(u.id, u.username)}${esc(u.username)}</b><span>${u.role === 'admin' ? '管理员' : '普通用户'}</span>
         <span>${u.disabled ? '已禁用' : '正常'}</span>
         ${u.id === me ? '<span class="hint">当前账号</span>' : `
           <button type="button" class="btn sm tonal" data-user="${esc(u.id)}" data-act="${u.disabled ? 'enable' : 'disable'}">${u.disabled ? '启用' : '禁用'}</button>

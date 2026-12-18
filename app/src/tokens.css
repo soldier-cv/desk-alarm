@@ -4,6 +4,12 @@
    ============================================================ */
 :root {
   color-scheme: dark;
+  --brand-orange: #FF5C2B;
+  --avatar-apricot: #593B2D;
+  --avatar-honey: #524327;
+  --avatar-rose: #57343E;
+  --avatar-clay: #5B342C;
+  --avatar-ink: #FFE6D6;
 
   /* M3 Surface Hierarchy */
   --md-surface: #0E1012;
@@ -127,6 +133,11 @@
 
 /* ---- 莫兰迪：暖灰纸感浅色主题 ---- */
 :root[data-theme="morandi"] {
+  --avatar-apricot: #F3D7C5;
+  --avatar-honey: #EDE0BA;
+  --avatar-rose: #EDD1D9;
+  --avatar-clay: #F2CEC2;
+  --avatar-ink: #502E22;
   color-scheme: light;
 
   --md-surface: #EFECE6;

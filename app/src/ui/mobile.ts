@@ -26,6 +26,7 @@ import {
 import { FollowupController } from '../alarm';
 import { canTakeOver, NativeTakeover, type TakeoverTicket } from './native-takeover';
 import { ICO } from '../icons';
+import { avatar } from './identity';
 import { applyTheme, loadTheme, saveTheme, THEMES } from '../theme';
 import { openConfirmDialog, openDateTimePicker, openStepsDialog } from '../widgets';
 import '../styles-mobile.css';
@@ -158,7 +159,7 @@ function shell(): string {
   const curTheme = loadTheme();
   return `
   <header class="m-top" id="m-top">
-    <span class="logo"></span>
+    <span class="brand-mark">${ICO.brand()}</span>
     <b id="m-title">今日待办</b>
     <span class="sp"></span>
     <button type="button" class="m-conn" id="conn" aria-label="连接状态与服务端"><span class="dot"></span><span id="conn-txt">未连接</span></button>
@@ -1241,7 +1242,7 @@ function renderSettings() {
     ${modeCard(true)}
     <div class="set-group">
       <div class="who">
-        <div class="avatar">${esc((u?.username ?? '?').slice(0, 1).toUpperCase())}</div>
+        ${avatar(u?.id, u?.username ?? '?')}
         <div>
           <div style="font-size:17px;font-weight:650">${esc(u?.username ?? '未登录')}</div>
           <div class="set-val">${u?.role === 'admin' ? '管理员' : '普通用户'} · ${esc(loadConfig().deviceName)}</div>
@@ -1276,6 +1277,7 @@ function renderSettings() {
     </div>
     <div class="set-group">
       <h3>外观主题</h3>
+      <div class="set-val">头像颜色跟随账号，切换主题时调整明暗。</div>
       <div class="seg" id="m-theme-seg">
         ${THEMES.map((t) => `<button type="button" class="${loadTheme() === t.id ? 'on' : ''}" data-theme-id="${t.id}">${esc(t.label)}</button>`).join('')}
       </div>

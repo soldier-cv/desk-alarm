@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Changed
+- 桌面和 Android 的头像按账号固定暖色系，切换主题时保持色相。桌面侧栏和 Android 顶栏的品牌标志去掉黑底。
+
 ## [v2.8.1] - 2026-12-18
 
 ### Fixed

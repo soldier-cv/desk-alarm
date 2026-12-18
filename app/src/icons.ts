@@ -7,6 +7,7 @@ function svg(body: string, size = 20): string {
 }
 
 export const ICO = {
+  brand: () => svg('<rect x="6" y="6" width="12" height="12" rx="3" stroke-width="4"/>', 24),
   today: (s = 20) => svg('<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M16 3v4M8 3v4M3 10h18"/><circle cx="12" cy="15" r="1.5" fill="currentColor" stroke="none"/>', s),
   calendar: (s = 20) => svg('<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3 10h18M8 14h2M14 14h2M8 17.5h2M14 17.5h2"/>', s),
   plan: (s = 20) => svg('<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3 10h18M7 14h3.5M13 14h4M7 17.5h3.5"/>', s),
