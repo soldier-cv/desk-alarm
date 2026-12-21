@@ -23,6 +23,11 @@ data/
 app-icon.png
 .openchamber/
 .openchamber/screenshots/
+.codex-attachments/
+DeskAlarm-Preview-*/
+DeskAlarm-Preview-*.zip
+*.apk
+*.apk.idsig
 
 .release_tag
 
