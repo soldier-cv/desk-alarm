@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Fixed
+- 桌面与 Android 详情页打开后，跟进动作完成、跨端广播 `pursuit.followed` 或重新连接后会重新拉取「跟进历史」，不再停在打开时的旧列表；读取失败会显示加载失败，不再把接口异常误显示为「还没有跟进记录」。
+- 列表活跃标签改为「刚刚更新 / N 分钟前更新」，只有创建或步骤变化、尚未产生跟进记录时不再与「跟进历史」矛盾。
+
 ## [v2.8.3] - 2026-12-25
 
 ### Fixed

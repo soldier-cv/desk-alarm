@@ -858,11 +858,11 @@ export function dueLabel(p: Pursuit): string {
   return `${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`;
 }
 
-export function staleLabel(p: Pursuit): string {
-  const ms = Math.max(0, serverNow() - p.lastActivityAt);
-  if (ms < 60_000) return '刚刚跟进过';
+export function staleLabel(p: Pursuit, now = serverNow()): string {
+  const ms = Math.max(0, now - p.lastActivityAt);
+  if (ms < 60_000) return '刚刚更新';
   const h = ms / 3_600_000;
-  if (h < 1) return `${Math.floor(ms / 60000)} 分钟前跟进`;
+  if (h < 1) return `${Math.floor(ms / 60000)} 分钟前更新`;
   if (h < 24) return `停滞 ${Math.floor(h)} 小时`;
   return `停滞 ${Math.floor(h / 24)} 天`;
 }

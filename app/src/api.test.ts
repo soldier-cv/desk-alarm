@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseInput } from './api';
+import { parseInput, staleLabel } from './api';
 
 const now = new Date(2026, 10, 27, 10, 0, 0).getTime();
 const clockOf = (ts: number | null) => {
@@ -86,5 +86,19 @@ describe('中文时间点解析', () => {
     expect(clockOf(parseInput('下午再说', now).remindAt)).toMatchObject({ day: 27, hour: 15 });
     expect(clockOf(parseInput('明天晚上', now).remindAt)).toMatchObject({ day: 28, hour: 20 });
     expect(clockOf(parseInput('周五晚上复盘', now).remindAt)).toMatchObject({ day: 4, hour: 20 });
+  });
+});
+
+describe('活跃标签', () => {
+  const at = (msAgo: number) => ({ lastActivityAt: now - msAgo }) as Parameters<typeof staleLabel>[0];
+
+  it('短时间活跃显示更新而不是跟进，避免与空的跟进历史矛盾', () => {
+    expect(staleLabel(at(10_000), now)).toBe('刚刚更新');
+    expect(staleLabel(at(5 * 60_000), now)).toBe('5 分钟前更新');
+  });
+
+  it('超过一小时仍显示停滞时长', () => {
+    expect(staleLabel(at(3 * 3_600_000), now)).toBe('停滞 3 小时');
+    expect(staleLabel(at(2 * 86_400_000), now)).toBe('停滞 2 天');
   });
 });

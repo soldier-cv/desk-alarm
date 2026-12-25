@@ -47,6 +47,8 @@ let nativePush = false;
 let allPursuits: Pursuit[] = [];
 let pursuits: Pursuit[] = [];
 let followups: Followup[] = [];
+let followupsState: 'idle' | 'loading' | 'ok' | 'error' = 'idle';
+let followupsSeq = 0;
 let todayCount = 0;
 let selectedId: string | null = null;
 let proximityTimer: number | null = null;
@@ -712,17 +714,48 @@ function findPursuit(id: string | null): Pursuit | undefined {
   return allPursuits.find((p) => p.id === id) ?? pursuits.find((p) => p.id === id);
 }
 
+function followupsDetailHtml(): string {
+  if (followupsState === 'error') return '<div class="set-val">跟进历史加载失败，请检查服务端连接或版本。</div>';
+  if (followupsState !== 'ok') return '<div class="set-val">读取跟进记录中…</div>';
+  if (!followups.length) return '<div class="set-val">还没有跟进记录。</div>';
+  return followups.map((f) => `
+    <div class="set-val" style="padding:6px 0">${esc(new Date(f.at).toLocaleString('zh-CN'))} · ${f.level === 4 ? '强提醒' : '弱提醒'} · ${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}${f.note ? ` · ${esc(f.note)}` : ''}</div>`).join('');
+}
+
+function paintMobileFollowups() {
+  const box = document.getElementById('d-followups');
+  if (box) box.innerHTML = followupsDetailHtml();
+}
+
+function loadFollowups(id: string, reset = false) {
+  const seq = ++followupsSeq;
+  if (selectedId !== id) return;
+  if (reset) {
+    followups = [];
+    followupsState = 'loading';
+    paintMobileFollowups();
+  }
+  void api.followups(id).then((r) => {
+    if (seq !== followupsSeq || selectedId !== id) return;
+    followups = r.followups;
+    followupsState = 'ok';
+    paintMobileFollowups();
+  }).catch(() => {
+    if (seq !== followupsSeq || selectedId !== id) return;
+    followups = [];
+    followupsState = 'error';
+    paintMobileFollowups();
+  });
+}
+
 function openDetail(id: string) {
   const p = findPursuit(id);
   if (!p) return;
   selectedId = id;
   followups = [];
+  followupsState = 'loading';
   setView('detail');
-  void api.followups(id).then((r) => {
-    if (selectedId !== id) return;
-    followups = r.followups;
-    if (view === 'detail') renderDetail();
-  }).catch(() => {});
+  loadFollowups(id, true);
 }
 
 function selectedWeekdays(raw: string): Set<number> {
@@ -879,9 +912,7 @@ function renderDetail() {
       <div class="set-group">
         ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
         <h3>跟进历史</h3>
-        ${followups.length ? followups.map((f) => `
-          <div class="set-val" style="padding:6px 0">${esc(new Date(f.at).toLocaleString('zh-CN'))} · ${f.level === 4 ? '强提醒' : '弱提醒'} · ${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}${f.note ? ` · ${esc(f.note)}` : ''}</div>`).join('')
-          : '<div class="set-val">还没有跟进记录。</div>'}
+        <div id="d-followups">${followupsDetailHtml()}</div>
       </div>
 
       <div class="set-group detail-acts">
@@ -1406,6 +1437,7 @@ function onRealtime(msg: ServerMessage) {
       if (strongOver.length > 0) showNextMobileTakeover();
       if (weakOver.length > 0) toast(`有 ${weakOver.length} 条提醒已逾期未处理`);
       else if (msg.missed.length && strongOver.length === 0) toast(`上线补发 ${msg.missed.length} 条跟进`);
+      if (view === 'detail' && selectedId) loadFollowups(selectedId);
       void refresh();
       break;
     }
@@ -1443,6 +1475,7 @@ function onRealtime(msg: ServerMessage) {
     case 'pursuit.followed':
       control.dismissedElsewhere(msg.pursuit.id);
       removeMobileTakeover(msg.pursuit.id);
+      if (view === 'detail' && selectedId === msg.pursuit.id) loadFollowups(msg.pursuit.id);
       void refresh();
       break;
     case 'pursuit.nudge':

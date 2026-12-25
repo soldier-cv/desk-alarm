@@ -104,11 +104,14 @@ const state = {
   all: [] as Pursuit[],
   pursuits: [] as Pursuit[],
   followups: [] as Followup[],
+  followupsState: 'idle' as 'idle' | 'loading' | 'ok' | 'error',
   devices: [] as Device[],
   counts: null as CountsResult | null,
   selected: null as string | null,
   rail: localStorage.getItem(RAIL_KEY) === '1',
 };
+
+let followupsSeq = 0;
 
 let rt: Realtime | null = null;
 let linkState: 'connecting' | 'open' | 'closed' = 'closed';
@@ -630,11 +633,10 @@ function renderShell() {
     const open = target.closest<HTMLElement>('[data-open-pursuit]');
     if (open) {
       const id = open.dataset.openPursuit!;
-      state.selected = id;
       if (!state.pursuits.some((p) => p.id === id)) {
         void setViewAsync('plan', id);
       } else {
-        renderAll();
+        selectPursuit(id);
       }
       return;
     }
@@ -749,7 +751,10 @@ async function setViewAsync(v: View, id: string) {
   setView(v);
   await refresh();
   state.selected = id;
+  state.followups = [];
+  state.followupsState = 'loading';
   renderAll();
+  loadFollowups(id, true);
 }
 
 function countOf(s: PursuitStatus): number {
@@ -1133,12 +1138,7 @@ function renderEditor() {
         <div id="f-rule-extra" class="${locked ? 'ed-locked-block' : ''}" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
 
       ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
-      <div class="fld"><label>跟进历史</label>
-        ${state.followups.length ? `<div class="fu-list">${state.followups.map((f) => `
-          <div class="fu-row"><span class="mono">${esc(new Date(f.at).toLocaleString('zh-CN'))}</span>
-            <span class="tag">${f.level === 4 ? '强提醒' : '弱提醒'}</span><b>${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}</b>
-            ${f.note ? `<span>${esc(f.note)}</span>` : ''}</div>`).join('')}</div>`
-          : '<div class="hint">还没有跟进记录。</div>'}</div>
+      <div class="fld" id="f-followups"><label>跟进历史</label>${followupsHtml()}</div>
     </div>
 
     <div class="ed-foot">
@@ -1793,17 +1793,50 @@ async function loadAgentTokens(box: HTMLElement) {
 
 /* ------------------------------------------------------------ 选中与排期 */
 
+function followupsHtml(): string {
+  if (state.followupsState === 'error') return '<div class="hint">跟进历史加载失败，请检查服务端连接或版本。</div>';
+  if (state.followupsState !== 'ok') return '<div class="hint">读取跟进记录中…</div>';
+  if (!state.followups.length) return '<div class="hint">还没有跟进记录。</div>';
+  return `<div class="fu-list">${state.followups.map((f) => `
+    <div class="fu-row"><span class="mono">${esc(new Date(f.at).toLocaleString('zh-CN'))}</span>
+      <span class="tag">${f.level === 4 ? '强提醒' : '弱提醒'}</span><b>${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}</b>
+      ${f.note ? `<span>${esc(f.note)}</span>` : ''}</div>`).join('')}</div>`;
+}
+
+function paintFollowups() {
+  const box = document.getElementById('f-followups');
+  if (box) box.innerHTML = `<label>跟进历史</label>${followupsHtml()}`;
+}
+
+function loadFollowups(id: string, reset = false) {
+  const seq = ++followupsSeq;
+  if (state.selected !== id) return;
+  if (reset) {
+    state.followups = [];
+    state.followupsState = 'loading';
+    paintFollowups();
+  }
+  void api.followups(id).then((r) => {
+    if (seq !== followupsSeq || state.selected !== id) return;
+    state.followups = r.followups;
+    state.followupsState = 'ok';
+    paintFollowups();
+  }).catch(() => {
+    if (seq !== followupsSeq || state.selected !== id) return;
+    state.followups = [];
+    state.followupsState = 'error';
+    paintFollowups();
+  });
+}
+
 function selectPursuit(id: string) {
   const p = findPursuit(id);
   if (p && !state.pursuits.some((x) => x.id === id)) state.pursuits.push(p);
   state.selected = id;
   state.followups = [];
+  state.followupsState = 'loading';
   renderAll();
-  void api.followups(id).then((r) => {
-    if (state.selected !== id) return;
-    state.followups = r.followups;
-    renderEditor();
-  }).catch(() => {});
+  loadFollowups(id, true);
 }
 
 function openWhenPicker(p: Pursuit, anchor: HTMLElement) {
@@ -1964,6 +1997,7 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
       const nextAt = res.pursuit?.dueAt;
       flash(nextAt ? `已签到 · 下次 ${dayLabel(nextAt)} ${hhmm(nextAt)}` : '已签到 · 今日已收工');
     }
+    if (state.selected === id) loadFollowups(id);
     void refresh();
   } catch (e) {
     if (takeover && e instanceof ApiError && (e.status === 404 || (e.status === 409 && e.current))) {
@@ -1986,6 +2020,9 @@ async function runClone(id: string) {
     const r = await api.clone(id);
     flash('已克隆，步骤已重置、截止已清空');
     state.selected = r.pursuit.id;
+    state.followups = [];
+    state.followupsState = 'loading';
+    loadFollowups(r.pursuit.id, true);
     void refresh();
   } catch (e) {
     flash('克隆失败：' + msgOf(e));
@@ -2296,7 +2333,13 @@ function flashConflict(err: unknown, pursuitId: string) {
   } else {
     flash(isLocal() ? '保存失败，请检查输入或本机存储' : '保存失败，请检查服务端连接');
   }
-  void refresh().then(() => { state.selected = pursuitId; });
+  void refresh().then(() => {
+    state.selected = pursuitId;
+    state.followups = [];
+    state.followupsState = 'loading';
+    renderAll();
+    loadFollowups(pursuitId, true);
+  });
 }
 
 function paintConnStatus() {
@@ -2532,6 +2575,7 @@ function onRealtime(msg: ServerMessage) {
       }
       if (msg.devices) applyDevices(msg.devices);
       else void loadDevices();
+      if (state.selected) loadFollowups(state.selected);
       void refresh();
       break;
     }
@@ -2565,6 +2609,7 @@ function onRealtime(msg: ServerMessage) {
     case 'pursuit.followed':
       control.dismissedElsewhere(msg.pursuit.id);
       if (dropTakeoverItem(msg.pursuit.id)) showTakeover();
+      if (state.selected === msg.pursuit.id) loadFollowups(msg.pursuit.id);
       void refresh();
       break;
     case 'pursuit.deleted':
