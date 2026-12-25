@@ -1,6 +1,6 @@
 import { askDelay, delayTag, entryTime, progressHtml } from './deadlines';
 import { buildTimeline, type TimelineEntry } from '../timeline';
-import { buildDashboard, dashboardRange, formatDuration, type DashboardDay, type DashboardData, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
+import { addLocalDays, buildDashboard, dashboardRange, formatDuration, type DashboardDay, type DashboardData, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
 import { dayKeyOf, nextWorkdayAt, resolveCalendarDay } from '../../../shared/calendar';
 import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
@@ -998,6 +998,7 @@ function planFilterBar(): string {
 
 function renderList() {
   const box = $<HTMLDivElement>('#list');
+  box.closest('.list-inner')?.classList.toggle('board-wide', state.view === 'mystats');
   if (state.view === 'dashboard') { renderDashboard(box); return; }
   if (state.view === 'tokens') { renderTokens(box); return; }
   if (state.view === 'settings') { renderSettingsView(box); return; }
@@ -1624,9 +1625,8 @@ function boardTaskHtml(item: DashboardTaskItem, showStar = true): string {
   const star = showStar && p.strength === 'strong' ? '<span class="dv-star" title="强提醒">★</span>' : '';
   const meta: string[] = [];
   if (!done && p.dueAt !== null) meta.push(`<span class="dv-time mono">${hhmm(p.dueAt)}</span>`);
-  if (item.delayCount > 0) meta.push(`<span class="dv-tag bad">延期 ${item.delayCount} 次</span>`);
-  if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="dv-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
-  if (item.delayCount > 0 && item.originalDue !== null) meta.push(`<span class="dv-tag">原 ${esc(boardShortWhen(item.originalDue))}</span>`);
+  if (!done && item.delayCount > 0) meta.push(`<span class="dv-tag bad">延 ${item.delayCount} 次</span>`);
+  else if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="dv-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
   if (done && p.completedAt !== null) meta.push(`<span class="dv-time mono">${esc(boardShortWhen(p.completedAt))}</span>`);
   return `<div class="dv-task${done ? ' done' : ''}" data-review="${esc(p.id)}" title="${esc(p.text)}">
     <span class="dv-check" aria-hidden="true">${done ? '✓' : ''}</span>
@@ -1641,7 +1641,7 @@ function boardDayHtml(day: DashboardDay): string {
   const date = new Date(day.start);
   const info = boardCalendarInfo(day.start);
   const mark = info.mark ? ` <span class="dv-wcal ${info.mark === '休' ? 'off' : 'work'}" title="${esc(info.title)}">${info.mark}</span>` : '';
-  return `<section class="dv-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' empty' : ''}" data-tone="${day.index % 4}">
+  return `<section class="dv-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' blank' : ''}" data-tone="${day.index % 4}">
     <header class="dv-day-head">
       <span class="dv-day-date">${DASH_WEEKDAYS[day.index]}<em>${date.getMonth() + 1}/${date.getDate()}</em>${day.today ? ' · 今天' : ''}${mark}</span>
       <span class="dv-day-count">${day.items.length}</span>
@@ -1705,9 +1705,9 @@ function boardFocusButtons(f: DashboardFocusItem): string {
   const acts = actionsFor(p.status, p.recurrence);
   const btns: string[] = [];
   if (f.nextStep) {
-    btns.push(`<button type="button" class="btn sm solid dv-primary" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
+    btns.push(`<button type="button" class="dv-act-primary" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
   } else {
-    btns.push(`<button type="button" class="btn sm solid dv-primary" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
+    btns.push(`<button type="button" class="dv-act-primary" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
   }
   if (acts.includes('smaller')) btns.push(`<button type="button" class="dv-text-btn" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`);
   if (acts.includes('later')) btns.push(`<button type="button" class="dv-text-btn" data-follow="later" data-id="${esc(p.id)}">延期</button>`);
@@ -1747,14 +1747,19 @@ function boardMonthCellHtml(day: DashboardDay, selected: boolean): string {
 }
 
 function boardMonthGridHtml(d: DashboardData, selectedStart: number | null): string {
-  const lead = d.days[0]?.index ?? 0;
+  const lead = (new Date(d.rangeStart).getDay() + 6) % 7;
   const cells: string[] = [];
-  for (let i = 0; i < lead; i++) cells.push('<span class="dv-mcell blank" aria-hidden="true"></span>');
+  for (let i = lead; i >= 1; i--) cells.push(boardAdjacentCell(addLocalDays(d.rangeStart, -i)));
   for (const day of d.days) cells.push(boardMonthCellHtml(day, day.start === selectedStart));
   const trail = (7 - ((lead + d.days.length) % 7)) % 7;
-  for (let i = 0; i < trail; i++) cells.push('<span class="dv-mcell blank" aria-hidden="true"></span>');
+  for (let i = 0; i < trail; i++) cells.push(boardAdjacentCell(addLocalDays(d.rangeEnd, i)));
   return `<div class="dv-mweekdays">${DASH_WEEKDAYS.map((w) => `<span>${w.slice(1)}</span>`).join('')}</div>
     <div class="dv-mgrid">${cells.join('')}</div>`;
+}
+
+function boardAdjacentCell(ts: number): string {
+  const d = new Date(ts);
+  return `<span class="dv-mcell adj" aria-hidden="true"><span class="dv-mcell-head"><span class="dv-mdate mono">${d.getDate()}</span></span></span>`;
 }
 
 function boardSelectedDayObj(d: DashboardData): DashboardDay | null {
@@ -1874,21 +1879,17 @@ function boardHtml(d: DashboardData): string {
   const scopeName = isMonth ? '本月' : '本周';
   let body: string;
   if (!isMonth) {
-    body = `<div class="dv-layout">
-      <div class="dv-col">
-        <section class="dv-panel">
-          <div class="dv-panel-head"><b>本周卡片墙</b></div>
-          <div class="dv-days">
-            ${d.days.map(boardDayHtml).join('')}
-            ${boardKeyCardHtml(d.keyItems)}
-          </div>
-        </section>
-      </div>
-      <div class="dv-col">
-        ${boardFocusPanel(d)}
-        ${boardDeliveredPanel(d, scopeName)}
-      </div>
-    </div>`;
+    body = `<section class="dv-panel">
+        <div class="dv-panel-head"><b>本周卡片墙</b></div>
+        <div class="dv-days">
+          ${d.days.map(boardDayHtml).join('')}
+          ${boardKeyCardHtml(d.keyItems)}
+        </div>
+      </section>
+      <div class="dv-layout dv-layout-even">
+        <div class="dv-col">${boardFocusPanel(d)}</div>
+        <div class="dv-col">${boardDeliveredPanel(d, scopeName)}</div>
+      </div>`;
   } else {
     const calDays = d.days.map((day) => ({ day, info: boardCalendarInfo(day.start) }));
     const workdays = calDays.filter((x) => x.info.resolved.isWorkday).length;
@@ -1896,11 +1897,12 @@ function boardHtml(d: DashboardData): string {
     const offDue = calDays
       .filter((x) => !x.info.resolved.isWorkday)
       .reduce((n, x) => n + x.day.items.filter((it) => !it.done).length, 0);
-    const calMeta = `<span>${workdays} 个工作日 · ${restdays} 个休息日${offDue > 0 ? ` · <em class="dv-warn">${offDue} 件在休息日到期</em>` : ''}</span>`;
+    const calMeta = `${workdays} 个工作日 · ${restdays} 个休息日${offDue > 0 ? ` · <em class="dv-warn">${offDue} 件在休息日到期</em>` : ''}`;
     const selected = boardSelectedDayObj(d);
     body = `<section class="dv-panel dv-cal-panel">
-        <div class="dv-panel-head"><b>月历</b>${calMeta}</div>
+        <div class="dv-panel-head"><b>月历</b></div>
         ${boardMonthGridHtml(d, selected?.start ?? null)}
+        <div class="dv-mmeta">${calMeta}</div>
       </section>
       <div class="dv-layout">
         <div class="dv-col">

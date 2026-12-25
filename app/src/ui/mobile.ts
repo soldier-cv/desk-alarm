@@ -1,7 +1,7 @@
 import { askDelay, delayTag, entryTime, stepButton } from './deadlines';
 import { buildTimeline, type TimelineEntry } from '../timeline';
 import { dayKeyOf, nextWorkdayAt, resolveCalendarDay } from '../../../shared/calendar';
-import { buildDashboard, dashboardRange, formatDuration, type DashboardData, type DashboardDay, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
+import { addLocalDays, buildDashboard, dashboardRange, formatDuration, type DashboardData, type DashboardDay, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 import { invoke } from '@tauri-apps/api/core';
@@ -701,9 +701,8 @@ function mbTaskHtml(item: DashboardTaskItem, showStar = true): string {
   const star = showStar && p.strength === 'strong' ? '<span class="mb-star" title="强提醒">★</span>' : '';
   const meta: string[] = [];
   if (!done && p.dueAt !== null) meta.push(`<span class="mb-time mono">${hhmm(p.dueAt)}</span>`);
-  if (item.delayCount > 0) meta.push(`<span class="mb-tag bad">延期 ${item.delayCount} 次</span>`);
-  if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="mb-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
-  if (item.delayCount > 0 && item.originalDue !== null) meta.push(`<span class="mb-tag">原 ${esc(mbShortWhen(item.originalDue))}</span>`);
+  if (!done && item.delayCount > 0) meta.push(`<span class="mb-tag bad">延 ${item.delayCount} 次</span>`);
+  else if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="mb-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
   if (done && p.completedAt !== null) meta.push(`<span class="mb-time mono">${esc(mbShortWhen(p.completedAt))}</span>`);
   return `<div class="mb-task${done ? ' done' : ''}" data-review="${esc(p.id)}" title="${esc(p.text)}">
     <span class="mb-check" aria-hidden="true">${done ? '✓' : ''}</span>
@@ -718,7 +717,7 @@ function mbDayHtml(day: DashboardDay): string {
   const date = new Date(day.start);
   const info = mbCalendarInfo(day.start);
   const mark = info.mark ? ` <span class="mb-wcal ${info.mark === '休' ? 'off' : 'work'}" title="${esc(info.title)}">${info.mark}</span>` : '';
-  return `<section class="mb-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' empty' : ''}" data-tone="${day.index % 4}">
+  return `<section class="mb-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' blank' : ''}" data-tone="${day.index % 4}">
     <header class="mb-day-head">
       <span class="mb-day-date">${MB_WEEKDAYS[day.index]}<em>${date.getMonth() + 1}/${date.getDate()}</em>${day.today ? ' · 今天' : ''}${mark}</span>
       <span class="mb-day-count">${day.items.length}</span>
@@ -782,9 +781,9 @@ function mbFocusButtons(f: DashboardFocusItem): string {
   const acts = actionsFor(p.status, p.recurrence);
   const btns: string[] = [];
   if (f.nextStep) {
-    btns.push(`<button type="button" class="btn sm solid mb-primary" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
+    btns.push(`<button type="button" class="mb-act-primary" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
   } else {
-    btns.push(`<button type="button" class="btn sm solid mb-primary" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
+    btns.push(`<button type="button" class="mb-act-primary" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
   }
   if (acts.includes('smaller')) btns.push(`<button type="button" class="mb-text-btn" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`);
   if (acts.includes('later')) btns.push(`<button type="button" class="mb-text-btn" data-follow="later" data-id="${esc(p.id)}">延期</button>`);
@@ -816,14 +815,19 @@ function mbMonthCellHtml(day: DashboardDay, selected: boolean): string {
 }
 
 function mbMonthGridHtml(d: DashboardData, selectedStart: number | null): string {
-  const lead = d.days[0]?.index ?? 0;
+  const lead = (new Date(d.rangeStart).getDay() + 6) % 7;
   const cells: string[] = [];
-  for (let i = 0; i < lead; i++) cells.push('<span class="mb-mcell blank" aria-hidden="true"></span>');
+  for (let i = lead; i >= 1; i--) cells.push(mbAdjacentCell(addLocalDays(d.rangeStart, -i)));
   for (const day of d.days) cells.push(mbMonthCellHtml(day, day.start === selectedStart));
   const trail = (7 - ((lead + d.days.length) % 7)) % 7;
-  for (let i = 0; i < trail; i++) cells.push('<span class="mb-mcell blank" aria-hidden="true"></span>');
+  for (let i = 0; i < trail; i++) cells.push(mbAdjacentCell(addLocalDays(d.rangeEnd, i)));
   return `<div class="mb-mweekdays">${MB_WEEKDAYS.map((w) => `<span>${w.slice(1)}</span>`).join('')}</div>
     <div class="mb-mgrid">${cells.join('')}</div>`;
+}
+
+function mbAdjacentCell(ts: number): string {
+  const d = new Date(ts);
+  return `<span class="mb-mcell adj" aria-hidden="true"><span class="mb-mcell-head"><span class="mono">${d.getDate()}</span></span></span>`;
 }
 
 function mbSelectedDay(d: DashboardData): DashboardDay | null {
@@ -939,11 +943,12 @@ function mobileBoardHtml(d: DashboardData): string {
     const offDue = calDays
       .filter((x) => !x.info.resolved.isWorkday)
       .reduce((n, x) => n + x.day.items.filter((it) => !it.done).length, 0);
-    const calMeta = `<span>${workdays} 个工作日 · ${restdays} 个休息日${offDue > 0 ? ` · <em class="mb-warn">${offDue} 件在休息日到期</em>` : ''}</span>`;
+    const calMeta = `${workdays} 个工作日 · ${restdays} 个休息日${offDue > 0 ? ` · <em class="mb-warn">${offDue} 件在休息日到期</em>` : ''}`;
     const selected = mbSelectedDay(d);
     body = `<section class="mb-panel mb-cal-panel">
-        <div class="mb-panel-head"><b>月历</b>${calMeta}</div>
+        <div class="mb-panel-head"><b>月历</b></div>
         ${mbMonthGridHtml(d, selected?.start ?? null)}
+        <div class="mb-mmeta">${calMeta}</div>
       </section>
       ${selected ? `<div class="mb-panel mb-sel-panel">${mbSelectedDayHtml(selected)}</div>` : ''}
       ${mbFocusPanel(d)}
