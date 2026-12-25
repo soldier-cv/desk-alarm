@@ -75,7 +75,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
@@ -121,7 +121,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
@@ -307,7 +307,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -526,7 +526,7 @@ jobs:
     steps:
       # gh CLI 需要 git 仓库上下文才能推断 owner/repo，缺这步会报
       # `failed to run git: fatal: not a git repository`
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and upload latest.json
         env:
