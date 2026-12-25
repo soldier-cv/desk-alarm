@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.8.3] - 2026-12-25
+
 ### Fixed
-- 联网模式补齐 `GET /pursuits/:id/followups`，详情页「跟进历史」改为读取服务端持久记录，不再只显示本次会话的本机动作；桌面与 Android 移除会话内存回退。
+- 联网模式补齐 `GET /pursuits/:id/followups`，桌面与 Android 详情页「跟进历史」改为读取服务端持久记录，不再只显示本次会话的本机动作；双端同步移除会话内存回退，历史记录跨重启、跨设备可见。
 
 ## [v2.8.2] - 2026-12-18
 
