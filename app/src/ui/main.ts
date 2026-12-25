@@ -1,4 +1,5 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, progressHtml } from './deadlines';
+import { askDelay, deadlineHistory, delayTag, entryTime, progressHtml } from './deadlines';
+import { buildDashboard, formatDuration, type DashboardDay, type DashboardData, type DashboardFocusItem, type DashboardTaskItem } from '../dashboard';
 import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
@@ -18,7 +19,7 @@ import {
   filterForView, countsOf, advanceStrip, advanceDueLabel, startAtOf,
   type CountsResult, type DayFilter, type Device, type Followup, type FollowupAction, type FocusResult,
   type PursuitGroup,
-  type MyStats, type Pursuit, type PursuitStatus, type PursuitView,
+  type Pursuit, type PursuitStatus, type PursuitView,
   type ReminderStrength, type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
 } from '../api';
 import { actionsFor } from '../../../shared/types';
@@ -1583,49 +1584,221 @@ async function reloadPageData() {
 
 /* ------------------------------------------------------------ 推进看板 */
 
-function renderStatsView(box: HTMLElement) {
-  if (!box.querySelector('.stats')) {
-    box.innerHTML = `
-      <div class="stats">
-        <div class="stat-hero" id="stat-hero">读取中…</div>
-        <div class="stat-grid" id="stat-grid"></div>
-        <div id="deadline-board"></div>
-        <h2 class="stat-title">最近 7 天推进走势</h2>
-        <div class="bars" id="stat-days"></div>
-      </div>`;
-  }
-  void loadStats();
+const DASH_WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const STALE_DAY_MS = 24 * 60 * 60_000;
+
+function boardShortWhen(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ts)}`;
 }
 
-async function loadStats() {
-  const hero = document.getElementById('stat-hero');
-  if (!hero) return;
-  try {
-    const s: MyStats = await api.myStats();
-    if (!hero.isConnected) return;
-    $<HTMLElement>('#deadline-board').innerHTML = delayBoard(state.all);
-    hero.innerHTML = `
-      <div><span class="big">${s.streakDays}</span><span class="unit">天连续推进</span></div>
-      <div><span class="big">${s.completedThisWeek}</span><span class="unit">本周完成</span></div>
-      <div><span class="big">${s.completedTotal}</span><span class="unit">累计完成</span></div>`;
-    $<HTMLElement>('#stat-grid').innerHTML = ([
-      ['今日待办', s.today.focus, ''],
-      ['今日完成', s.today.done, 'ok'],
-      ['待跟进', s.today.pendingFollowup, 'warn'],
-    ] as Array<[string, number, string]>).map(([label, value, tone]) => `
-      <div class="stat-card ${tone}"><span>${label}</span><b>${value}</b></div>`).join('');
-    const max = Math.max(1, ...s.days.map((d) => Math.max(d.focus, d.done, d.pending)));
-    $<HTMLElement>('#stat-days').innerHTML = s.days.map((d) => `
-      <div class="bar-col" title="${esc(d.day)}：聚焦 ${d.focus}，完成 ${d.done}，待跟进 ${d.pending}">
-        <div class="bar-track">
-          <i class="bar-done" style="height:${Math.round((d.done / max) * 100)}%"></i>
-          <i class="bar-miss" style="height:${Math.round((d.pending / max) * 100)}%"></i>
-        </div>
-        <span>${esc(d.day.slice(5))}</span>
-      </div>`).join('');
-  } catch (e) {
-    hero.textContent = msgOf(e);
+function boardWeekRange(start: number, end: number): string {
+  const s = new Date(start);
+  const e = new Date(end - 1);
+  return s.getMonth() === e.getMonth()
+    ? `${s.getMonth() + 1} 月 ${s.getDate()} 日 – ${e.getDate()} 日`
+    : `${s.getMonth() + 1} 月 ${s.getDate()} 日 – ${e.getMonth() + 1} 月 ${e.getDate()} 日`;
+}
+
+function boardTaskHtml(item: DashboardTaskItem, showStar = true): string {
+  const p = item.pursuit;
+  const done = item.done;
+  const star = showStar && p.strength === 'strong' ? '<span class="dv-star" title="强提醒">★</span>' : '';
+  const meta: string[] = [];
+  if (!done && p.dueAt !== null) meta.push(`<span class="dv-time mono">${hhmm(p.dueAt)}</span>`);
+  if (item.delayCount > 0) meta.push(`<span class="dv-tag bad">延期 ${item.delayCount} 次</span>`);
+  if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="dv-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
+  if (item.delayCount > 0 && item.originalDue !== null) meta.push(`<span class="dv-tag">原 ${esc(boardShortWhen(item.originalDue))}</span>`);
+  if (done && p.completedAt !== null) meta.push(`<span class="dv-time mono">${esc(boardShortWhen(p.completedAt))}</span>`);
+  return `<div class="dv-task${done ? ' done' : ''}" data-review="${esc(p.id)}" title="${esc(p.text)}">
+    <span class="dv-check" aria-hidden="true">${done ? '✓' : ''}</span>
+    <span class="dv-task-main">
+      <span class="dv-task-title">${star}${esc(p.text)}</span>
+      ${meta.length ? `<span class="dv-task-meta">${meta.join('')}</span>` : ''}
+    </span>
+  </div>`;
+}
+
+function boardDayHtml(day: DashboardDay): string {
+  const date = new Date(day.start);
+  return `<section class="dv-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' empty' : ''}" data-tone="${day.index % 4}">
+    <header class="dv-day-head">
+      <span class="dv-day-date">${DASH_WEEKDAYS[day.index]}<em>${date.getMonth() + 1}/${date.getDate()}</em>${day.today ? ' · 今天' : ''}</span>
+      <span class="dv-day-count">${day.items.length}</span>
+    </header>
+    ${day.items.length
+      ? `<div class="dv-day-items">${day.items.map((item) => boardTaskHtml(item)).join('')}</div>`
+      : `<div class="dv-day-empty">${day.today ? '今天空着，留给临时事' : '空着也挺好'}</div>`}
+  </section>`;
+}
+
+function boardKeyCardHtml(items: DashboardTaskItem[]): string {
+  const shown = items.slice(0, 4);
+  return `<section class="dv-day dv-key-card" data-tone="4">
+    <header class="dv-day-head">
+      <span class="dv-day-date">★ 重点 · 强提醒</span>
+      <span class="dv-day-count">${items.length}</span>
+    </header>
+    ${items.length
+      ? `<div class="dv-day-items">${shown.map((item) => boardTaskHtml(item, false)).join('')}</div>${items.length > shown.length ? `<div class="dv-more-hint">还有 ${items.length - shown.length} 件</div>` : ''}`
+      : '<div class="dv-day-empty">没有进行中的强提醒</div>'}
+  </section>`;
+}
+
+function boardPill(f: DashboardFocusItem): string {
+  if (f.delayCount > 0) return `<span class="dv-pill">延期 ${f.delayCount} 次</span>`;
+  if (f.overdueMs > 0) return '<span class="dv-pill">已逾期</span>';
+  if (f.reason === 'today') return '<span class="dv-pill">今天到期</span>';
+  if (f.reason === 'soon') return '<span class="dv-pill">即将到期</span>';
+  return '<span class="dv-pill">停滞</span>';
+}
+
+function boardFocusMeta(f: DashboardFocusItem): string {
+  const p = f.pursuit;
+  const parts: string[] = [];
+  if (f.delayCount > 0) {
+    if (f.delayDuration > 0) parts.push(`累计推后 ${formatDuration(f.delayDuration)}`);
+    if (p.originalDue != null) parts.push(`原计划 ${boardShortWhen(p.originalDue)}`);
+    if (p.dueAt !== null) parts.push(`现截止 ${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`);
+  } else if (f.overdueMs > 0 && p.dueAt !== null) {
+    parts.push(`逾期 ${lateBy(p.dueAt)}`);
+  } else if (p.dueAt !== null) {
+    parts.push(`截止 ${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`);
   }
+  if (f.totalSteps > 0) parts.push(`步骤 ${f.doneSteps}/${f.totalSteps}`);
+  if (f.staleMs >= STALE_DAY_MS) parts.push(`停滞 ${Math.floor(f.staleMs / STALE_DAY_MS)} 天`);
+  if (f.nextStep) parts.push(`下一步：${f.nextStep.text}`);
+  return parts.join(' · ');
+}
+
+function boardFocusButtons(f: DashboardFocusItem): string {
+  const p = f.pursuit;
+  const acts = actionsFor(p.status, p.recurrence);
+  const btns: string[] = [];
+  if (f.nextStep) {
+    btns.push(`<button type="button" class="btn sm solid" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
+  } else {
+    btns.push(`<button type="button" class="btn sm solid" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
+  }
+  if (acts.includes('smaller')) btns.push(`<button type="button" class="btn sm tonal" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`);
+  if (acts.includes('later')) btns.push(`<button type="button" class="btn sm tonal" data-follow="later" data-id="${esc(p.id)}">重新承诺</button>`);
+  if (acts.includes('archive')) btns.push(`<button type="button" class="btn sm ghost" data-follow="archive" data-id="${esc(p.id)}">归档</button>`);
+  return btns.join('');
+}
+
+function boardReasonsHtml(d: DashboardData): string {
+  if (!d.reasons.length) {
+    return `<div class="dv-reasons"><div class="dv-reasons-title">本周延期原因</div><p class="hint">还没有记录原因。延期时顺手选一个，下次就能看到反复卡在哪里。</p></div>`;
+  }
+  const max = Math.max(1, ...d.reasons.map((r) => r.count));
+  return `<div class="dv-reasons">
+    <div class="dv-reasons-title">本周延期原因</div>
+    ${d.reasons.slice(0, 4).map((r) => `<div class="dv-reason">
+      <span>${esc(r.label)}</span>
+      <span class="dv-reason-bar"><i style="width:${Math.round((r.count * 100) / max)}%"></i></span>
+      <span class="mono">${r.count}</span>
+    </div>`).join('')}
+  </div>`;
+}
+
+function boardHtml(d: DashboardData): string {
+  const s = d.summary;
+  const pct = s.promised ? Math.round((s.delivered * 100) / s.promised) : 0;
+  const width = (n: number) => (s.promised ? `${(n * 100) / s.promised}%` : '0%');
+  const pushed = formatDuration(s.pushedMs);
+  const rate = s.onTimeRate === null ? '—' : `${s.onTimeRate}%`;
+  const notes: string[] = [];
+  if (d.recurringDelivered) notes.push(`${d.recurringDelivered} 项重复提醒交付未计入准时率`);
+  if (d.unknownDueDelivered) notes.push(`${d.unknownDueDelivered} 项缺少原计划时间未计入准时率`);
+  const deliveredShown = d.deliveredItems.slice(0, 5);
+  const actionRows = d.focusItems.length
+    ? d.focusItems.map((f) => `<div class="dv-action">
+        <div class="dv-action-title">
+          <button type="button" class="dv-action-name" data-review="${esc(f.pursuit.id)}">${esc(f.pursuit.text)}</button>
+          ${boardPill(f)}
+        </div>
+        <div class="dv-action-meta">${esc(boardFocusMeta(f))}</div>
+        <div class="dv-action-btns">${boardFocusButtons(f)}</div>
+      </div>`).join('')
+    : '<div class="dv-empty">本周没有紧急拖延项，按自己的节奏推进。</div>';
+
+  return `<div class="board">
+    <div class="dv-weekbar">
+      <span class="dv-week-title">本周 · ${esc(boardWeekRange(d.weekStart, d.weekEnd))}</span>
+      <span class="dv-week-note">延期不隐藏：留在当前日期，标明原计划</span>
+    </div>
+
+    <section class="dv-hero">
+      <div class="dv-hero-main">
+        <div class="dv-eyebrow">本周承诺 vs 交付</div>
+        <div class="dv-hero-title"><b>${s.promised}</b> 件事，<b class="ok">${s.delivered}</b> 件已交付</div>
+        <div class="dv-hero-sub">${s.dragging > 0 ? `<span class="bad">${s.dragging} 件还在拖</span> · ` : '0 件在拖 · '}累计被推后 <b>${esc(pushed)}</b>${s.rescued > 0 ? ` · 已挽回 ${s.rescued} 件` : ''}</div>
+        <div class="dv-stack" aria-hidden="true">
+          <i class="ok" style="width:${width(s.delivered)}"></i>
+          <i class="prog" style="width:${width(s.inProgress)}"></i>
+          <i class="bad" style="width:${width(s.dragging)}"></i>
+        </div>
+        <div class="dv-legend">
+          <span><i class="dv-dot ok"></i>已交付 <b>${s.delivered}</b></span>
+          <span><i class="dv-dot prog"></i>进行中 <b>${s.inProgress}</b></span>
+          <span><i class="dv-dot bad"></i>在拖 <b>${s.dragging}</b></span>
+        </div>
+        ${notes.length ? `<div class="dv-hero-note">${esc(notes.join(' · '))}</div>` : ''}
+      </div>
+      <div class="dv-hero-side">
+        <div class="dv-ring" style="--pct:${pct}%">
+          <span class="dv-ring-inner"><b>${pct}%</b><small>本周完成</small></span>
+        </div>
+        <div class="dv-facts">
+          <div title="仅统计非重复事项中带原计划截止的交付">原计划准时率<b>${rate}</b></div>
+          <div>已挽回<b>${s.rescued} 件</b></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="dv-layout">
+      <div class="dv-col">
+        <section class="dv-panel">
+          <div class="dv-panel-head"><b>本周卡片墙</b><span>每天直接摊开，延期留在当前日期</span></div>
+          <div class="dv-days">
+            ${d.days.map(boardDayHtml).join('')}
+            ${boardKeyCardHtml(d.keyItems)}
+          </div>
+        </section>
+      </div>
+      <div class="dv-col">
+        <section class="dv-panel">
+          <div class="dv-panel-head"><b>最该处理</b><span>按延期 / 停滞排</span></div>
+          ${actionRows}
+        </section>
+        <section class="dv-panel">
+          <div class="dv-panel-head"><b>本周已交付</b>${s.rescued > 0 ? `<span class="dv-badge">已挽回 ${s.rescued} 件</span>` : '<span>完成清单</span>'}</div>
+          ${deliveredShown.length
+            ? `<div class="dv-delivered">${deliveredShown.map((p) => `<div class="dv-delivered-row" data-review="${esc(p.id)}">
+                <span class="dv-check done" aria-hidden="true">✓</span>
+                <span class="dv-del-title">${esc(p.text)}</span>
+                <span class="dv-del-day">${p.completedAt !== null ? esc(DASH_WEEKDAYS[(new Date(p.completedAt).getDay() + 6) % 7]) : ''}</span>
+              </div>`).join('')}</div>
+              ${d.deliveredItems.length > deliveredShown.length ? `<button type="button" class="btn sm ghost dv-more" data-view="done">还有 ${d.deliveredItems.length - deliveredShown.length} 件，去已完成查看 →</button>` : ''}`
+            : '<div class="dv-empty">本周还没有交付，先挑一件最该处理的开始。</div>'}
+          ${boardReasonsHtml(d)}
+        </section>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderStatsView(box: HTMLElement) {
+  const top = box.scrollTop;
+  const d = buildDashboard(state.all, serverNow());
+  box.innerHTML = boardHtml(d);
+  box.scrollTop = top;
+}
+
+function loadStats() {
+  if (state.view !== 'mystats') return;
+  const box = document.getElementById('list');
+  if (box) renderStatsView(box);
 }
 
 /* ------------------------------------------------------------ 系统看板 */

@@ -122,6 +122,12 @@
 .wd-list-btn .sub { font-family: var(--mono); font-size: 12px; color: var(--md-on-surface-muted); }
 .wd-list-btn.accent { color: var(--md-primary); font-weight: 600; margin-top: 4px; }
 .md-mask.sheet-mode .wd-list-btn { min-height: 48px; font-size: 15px; }
+.wd-reason { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.wd-reason .input { width: 100%; min-height: 40px; padding: 8px 12px; background: var(--md-surface-container); color: var(--md-on-surface); border: 1px solid var(--md-outline); border-radius: var(--shape-sm); font: inherit; font-size: 13.5px; outline: none; }
+.wd-reason .input:focus { border-color: var(--md-primary); box-shadow: 0 0 0 2px var(--state-primary-tint); }
+.wd-reason-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.wd-reason-chips .chip { cursor: pointer; }
+.wd-reason-chips .chip[aria-pressed="true"] { background: var(--md-primary-container); border-color: var(--state-primary-line); color: var(--md-on-primary-container); font-weight: 600; }
 
 /* 自绘 Popover 菜单与选择器 */
 .dp-pop {

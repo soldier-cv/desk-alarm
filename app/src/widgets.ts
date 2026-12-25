@@ -593,7 +593,32 @@ export function openSnoozeDialog(opts: {
     reason.className = 'input';
     reason.placeholder = '延期原因（选填）';
     reason.maxLength = 160;
-    list.appendChild(reason);
+    const reasonBox = document.createElement('div');
+    reasonBox.className = 'wd-reason';
+    const chips = document.createElement('div');
+    chips.className = 'wd-reason-chips';
+    const presets = ['估错工期', '等别人', '临时插入', '不想做'];
+    const chipBtns = presets.map((label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.textContent = label;
+      b.setAttribute('aria-pressed', 'false');
+      b.onclick = () => {
+        reason.value = reason.value.trim() === label ? '' : label;
+        syncReasonChips();
+      };
+      chips.appendChild(b);
+      return b;
+    });
+    const syncReasonChips = () => {
+      for (const b of chipBtns) {
+        b.setAttribute('aria-pressed', String(reason.value.trim() === b.textContent));
+      }
+    };
+    reason.addEventListener('input', syncReasonChips);
+    reasonBox.append(reason, chips);
+    list.appendChild(reasonBox);
     if (opts.guidance) {
       const tip = document.createElement('p');
       tip.className = 'hint';

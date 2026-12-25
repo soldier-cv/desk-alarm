@@ -1,4 +1,5 @@
-import { askDelay, deadlineHistory, delayBoard, delayTag, entryTime, stepButton } from './deadlines';
+import { askDelay, deadlineHistory, delayTag, entryTime, stepButton } from './deadlines';
+import { buildDashboard, formatDuration, type DashboardData, type DashboardDay, type DashboardFocusItem, type DashboardTaskItem } from '../dashboard';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
 import { invoke } from '@tauri-apps/api/core';
@@ -10,7 +11,7 @@ import {
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
   advanceStrip, advanceDueLabel,
   DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
-  type ClientPlatform, type DayFilter, type Followup, type FollowupAction, type MyStats,
+  type ClientPlatform, type DayFilter, type Followup, type FollowupAction,
   type Pursuit, type PursuitStatus, type ReminderStrength,
   type ServerMessage, type Settings, type StartLead, type StepEdit,
 } from '../api';
@@ -661,50 +662,190 @@ async function loadList(kind: 'today' | PlanFilter) {
 /* ------------------------------------------------------------ 移动端个人看板 */
 
 let statsRequest = 0;
+const MB_WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const MB_STALE_DAY = 24 * 60 * 60_000;
+
+function mbShortWhen(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ts)}`;
+}
+
+function mbWeekRange(start: number, end: number): string {
+  const s = new Date(start);
+  const e = new Date(end - 1);
+  return s.getMonth() === e.getMonth()
+    ? `${s.getMonth() + 1} 月 ${s.getDate()} 日 – ${e.getDate()} 日`
+    : `${s.getMonth() + 1} 月 ${s.getDate()} 日 – ${e.getMonth() + 1} 月 ${e.getDate()} 日`;
+}
+
+function mbTaskHtml(item: DashboardTaskItem, showStar = true): string {
+  const p = item.pursuit;
+  const done = item.done;
+  const star = showStar && p.strength === 'strong' ? '<span class="mb-star" title="强提醒">★</span>' : '';
+  const meta: string[] = [];
+  if (!done && p.dueAt !== null) meta.push(`<span class="mb-time mono">${hhmm(p.dueAt)}</span>`);
+  if (item.delayCount > 0) meta.push(`<span class="mb-tag bad">延期 ${item.delayCount} 次</span>`);
+  if (!done && item.overdueMs > 0 && p.dueAt !== null) meta.push(`<span class="mb-tag bad">逾期 ${esc(lateBy(p.dueAt))}</span>`);
+  if (item.delayCount > 0 && item.originalDue !== null) meta.push(`<span class="mb-tag">原 ${esc(mbShortWhen(item.originalDue))}</span>`);
+  if (done && p.completedAt !== null) meta.push(`<span class="mb-time mono">${esc(mbShortWhen(p.completedAt))}</span>`);
+  return `<div class="mb-task${done ? ' done' : ''}" data-review="${esc(p.id)}" title="${esc(p.text)}">
+    <span class="mb-check" aria-hidden="true">${done ? '✓' : ''}</span>
+    <span class="mb-task-main">
+      <span class="mb-task-title">${star}${esc(p.text)}</span>
+      ${meta.length ? `<span class="mb-task-meta">${meta.join('')}</span>` : ''}
+    </span>
+  </div>`;
+}
+
+function mbDayHtml(day: DashboardDay): string {
+  const date = new Date(day.start);
+  return `<section class="mb-day${day.today ? ' today' : ''}${day.items.length === 0 ? ' empty' : ''}" data-tone="${day.index % 4}">
+    <header class="mb-day-head">
+      <span class="mb-day-date">${MB_WEEKDAYS[day.index]}<em>${date.getMonth() + 1}/${date.getDate()}</em>${day.today ? ' · 今天' : ''}</span>
+      <span class="mb-day-count">${day.items.length}</span>
+    </header>
+    ${day.items.length
+      ? `<div class="mb-day-items">${day.items.map((item) => mbTaskHtml(item)).join('')}</div>`
+      : `<div class="mb-day-empty">${day.today ? '今天空着，留给临时事' : '空着也挺好'}</div>`}
+  </section>`;
+}
+
+function mbKeyCardHtml(items: DashboardTaskItem[]): string {
+  const shown = items.slice(0, 4);
+  return `<section class="mb-day mb-key-card" data-tone="4">
+    <header class="mb-day-head">
+      <span class="mb-day-date">★ 重点</span>
+      <span class="mb-day-count">${items.length}</span>
+    </header>
+    ${items.length
+      ? `<div class="mb-day-items">${shown.map((item) => mbTaskHtml(item, false)).join('')}</div>${items.length > shown.length ? `<div class="mb-more-hint">还有 ${items.length - shown.length} 件</div>` : ''}`
+      : '<div class="mb-day-empty">暂无强提醒事项</div>'}
+  </section>`;
+}
+
+function mbPill(f: DashboardFocusItem): string {
+  if (f.delayCount > 0) return `<span class="mb-pill">延期 ${f.delayCount} 次</span>`;
+  if (f.overdueMs > 0) return '<span class="mb-pill">已逾期</span>';
+  if (f.reason === 'today') return '<span class="mb-pill">今天到期</span>';
+  if (f.reason === 'soon') return '<span class="mb-pill">即将到期</span>';
+  return '<span class="mb-pill">停滞</span>';
+}
+
+function mbFocusMeta(f: DashboardFocusItem): string {
+  const p = f.pursuit;
+  const parts: string[] = [];
+  if (f.delayCount > 0) {
+    if (f.delayDuration > 0) parts.push(`推后 ${formatDuration(f.delayDuration)}`);
+    if (p.originalDue != null) parts.push(`原 ${mbShortWhen(p.originalDue)}`);
+    if (p.dueAt !== null) parts.push(`现截止 ${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`);
+  } else if (f.overdueMs > 0 && p.dueAt !== null) {
+    parts.push(`逾期 ${lateBy(p.dueAt)}`);
+  } else if (p.dueAt !== null) {
+    parts.push(`截止 ${dayLabel(p.dueAt)} ${hhmm(p.dueAt)}`);
+  }
+  if (f.totalSteps > 0) parts.push(`步骤 ${f.doneSteps}/${f.totalSteps}`);
+  if (f.staleMs >= MB_STALE_DAY) parts.push(`停滞 ${Math.floor(f.staleMs / MB_STALE_DAY)} 天`);
+  return parts.join(' · ');
+}
+
+function mbFocusButtons(f: DashboardFocusItem): string {
+  const p = f.pursuit;
+  const acts = actionsFor(p.status, p.recurrence);
+  const btns: string[] = [];
+  if (f.nextStep) {
+    btns.push(`<button type="button" class="btn sm solid" data-next="${esc(f.nextStep.id)}" data-id="${esc(p.id)}">完成下一步</button>`);
+  } else {
+    btns.push(`<button type="button" class="btn sm solid" data-follow="done" data-id="${esc(p.id)}">完成</button>`);
+  }
+  if (acts.includes('smaller')) btns.push(`<button type="button" class="btn sm tonal" data-follow="smaller" data-id="${esc(p.id)}">拆小</button>`);
+  if (acts.includes('later')) btns.push(`<button type="button" class="btn sm tonal" data-follow="later" data-id="${esc(p.id)}">重新承诺</button>`);
+  if (acts.includes('archive')) btns.push(`<button type="button" class="btn sm ghost" data-follow="archive" data-id="${esc(p.id)}">归档</button>`);
+  return btns.join('');
+}
+
+function mobileBoardHtml(d: DashboardData): string {
+  const s = d.summary;
+  const pct = s.promised ? Math.round((s.delivered * 100) / s.promised) : 0;
+  const width = (n: number) => (s.promised ? `${(n * 100) / s.promised}%` : '0%');
+  const pushed = formatDuration(s.pushedMs);
+  const rate = s.onTimeRate === null ? '—' : `${s.onTimeRate}%`;
+  const deliveredShown = d.deliveredItems.slice(0, 5);
+  const actionRows = d.focusItems.length
+    ? d.focusItems.map((f) => `<div class="mb-action">
+        <div class="mb-action-title">
+          <button type="button" class="mb-action-name" data-review="${esc(f.pursuit.id)}">${esc(f.pursuit.text)}</button>
+          ${mbPill(f)}
+        </div>
+        <div class="mb-action-meta">${esc(mbFocusMeta(f))}</div>
+        <div class="mb-action-btns">${mbFocusButtons(f)}</div>
+      </div>`).join('')
+    : '<div class="mb-empty">本周没有紧急拖延项，按自己的节奏推进。</div>';
+  const reasons = d.reasons.length
+    ? `<div class="mb-reasons"><div class="mb-reasons-title">本周延期原因</div>
+        ${d.reasons.slice(0, 4).map((r) => `<div class="mb-reason"><span>${esc(r.label)}</span><span class="mb-reason-bar"><i style="width:${Math.round((r.count * 100) / Math.max(1, ...d.reasons.map((x) => x.count)))}%"></i></span><span class="mono">${r.count}</span></div>`).join('')}
+      </div>`
+    : `<div class="mb-reasons"><div class="mb-reasons-title">本周延期原因</div><p class="hint">还没有记录原因。延期时顺手选一个，下次就能看到反复卡在哪里。</p></div>`;
+
+  return `<div class="mb-board">
+    <div class="mb-week"><span>本周 · ${esc(mbWeekRange(d.weekStart, d.weekEnd))}</span><em>延期留在当前日期</em></div>
+    <section class="mb-hero">
+      <div class="mb-hero-label">本周承诺 vs 交付</div>
+      <div class="mb-hero-title"><b>${s.promised}</b> 件事 · <b class="ok">${s.delivered}</b> 件已交付</div>
+      <div class="mb-hero-sub">${s.dragging > 0 ? `<span class="bad">${s.dragging} 件还在拖</span>` : '0 件在拖'} · 推后 <b>${esc(pushed)}</b></div>
+      <div class="mb-stack" aria-hidden="true">
+        <i class="ok" style="width:${width(s.delivered)}"></i>
+        <i class="prog" style="width:${width(s.inProgress)}"></i>
+        <i class="bad" style="width:${width(s.dragging)}"></i>
+      </div>
+      <div class="mb-chips">
+        <span class="mb-chip">本周完成 ${pct}%</span>
+        <span class="mb-chip">原计划准时率 ${rate}</span>
+        <span class="mb-chip ok">已挽回 ${s.rescued}</span>
+      </div>
+    </section>
+    <div class="mb-section"><b>本周卡片墙</b><span>每天直接摊开</span></div>
+    <div class="mb-days">${d.days.map(mbDayHtml).join('')}${mbKeyCardHtml(d.keyItems)}</div>
+    <div class="mb-section"><b>最该处理</b><span>按延期 / 停滞排</span></div>
+    <div class="mb-panel">${actionRows}</div>
+    <div class="mb-section"><b>本周已交付</b>${s.rescued > 0 ? `<span class="mb-badge">已挽回 ${s.rescued} 件</span>` : '<span>完成清单</span>'}</div>
+    <div class="mb-panel">
+      ${deliveredShown.length
+        ? `<div class="mb-delivered">${deliveredShown.map((p) => `<div class="mb-delivered-row" data-review="${esc(p.id)}">
+            <span class="mb-check done" aria-hidden="true">✓</span>
+            <span class="mb-del-title">${esc(p.text)}</span>
+            <span class="mb-del-day">${p.completedAt !== null ? esc(MB_WEEKDAYS[(new Date(p.completedAt).getDay() + 6) % 7]) : ''}</span>
+          </div>`).join('')}</div>
+          ${d.deliveredItems.length > deliveredShown.length ? `<div class="mb-more-hint">还有 ${d.deliveredItems.length - deliveredShown.length} 件已交付</div>` : ''}`
+        : '<div class="mb-empty">本周还没有交付，先挑一件最该处理的开始。</div>'}
+      ${reasons}
+    </div>
+  </div>`;
+}
+
 async function renderMobileStats(snapshot?: Pursuit[]) {
   const request = ++statsRequest;
   const host = document.getElementById('v-stats')!;
   const scroll = host.firstElementChild?.scrollTop ?? 0;
-  if (!snapshot) host.innerHTML = '<div class="m-stats"><div class="empty">读取推进数据中…</div></div>';
-  try {
-    const [s, items]: [MyStats, Pursuit[]] = await Promise.all([api.myStats(), snapshot ?? api.allPursuits()]);
-    if (request !== statsRequest || view !== 'stats') return;
-    allPursuits = items;
-    const max = Math.max(1, ...s.days.map((d) => Math.max(d.focus, d.done, d.pending)));
-    host.innerHTML = `
-      <div class="m-stats">
-        <div class="m-stat-hero">
-          <div><span class="big">${s.streakDays}</span><span class="unit">天连续推进</span></div>
-          <div><span class="big">${s.completedThisWeek}</span><span class="unit">本周完成</span></div>
-          <div><span class="big">${s.completedTotal}</span><span class="unit">累计完成</span></div>
-        </div>
-        <div class="m-stat-grid">
-          <div class="m-stat-card"><span>今日待办</span><b>${s.today.focus}</b></div>
-          <div class="m-stat-card ok"><span>今日完成</span><b>${s.today.done}</b></div>
-          <div class="m-stat-card warn"><span>待跟进</span><b>${s.today.pendingFollowup}</b></div>
-        </div>
-        <div class="m-deadlines">${delayBoard(items)}</div>
-        <div class="m-stat-title">最近 7 天</div>
-        <div class="m-bars">
-          ${s.days.map((d) => `
-            <div class="m-bar-col">
-              <div class="m-bar-track">
-                <i class="m-bar-done" style="height:${Math.round((d.done / max) * 100)}%"></i>
-                <i class="m-bar-miss" style="height:${Math.round((d.pending / max) * 100)}%"></i>
-              </div>
-              <span>${esc(d.day.slice(5))}</span>
-            </div>`).join('')}
-        </div>
-      </div>`;
-    host.firstElementChild!.scrollTop = scroll;
-    bindFollowButtons(host);
-    host.querySelectorAll<HTMLElement>('[data-review]').forEach(row => {
-      row.onclick = () => openDetail(row.dataset.review!);
-    });
-  } catch (e) {
-    if (request !== statsRequest || view !== 'stats') return;
-    host.innerHTML = `<div class="m-stats"><div class="empty">加载失败：${esc(msgOf(e))}</div></div>`;
+  if (!snapshot) {
+    host.innerHTML = '<div class="mb-board"><div class="empty">读取推进数据中…</div></div>';
+    try {
+      snapshot = await api.allPursuits();
+    } catch (e) {
+      if (request === statsRequest && view === 'stats') {
+        host.innerHTML = `<div class="mb-board"><div class="empty">加载失败：${esc(msgOf(e))}</div></div>`;
+      }
+      return;
+    }
   }
+  if (request !== statsRequest || view !== 'stats') return;
+  allPursuits = snapshot;
+  const data = buildDashboard(snapshot, serverNow());
+  host.innerHTML = mobileBoardHtml(data);
+  host.firstElementChild!.scrollTop = scroll;
+  bindFollowButtons(host);
+  host.querySelectorAll<HTMLElement>('[data-review]').forEach((row) => {
+    row.onclick = () => openDetail(row.dataset.review!);
+  });
 }
 
 /* ------------------------------------------------------------ 详情页（补齐标题/截止编辑） */

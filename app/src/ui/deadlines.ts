@@ -1,6 +1,6 @@
 import { dueLabel, serverNow, staleLabel, type Pursuit } from '../api';
 import { isLocal } from '../local/runtime';
-import { delays, weekly } from '../local/delays';
+import { delays } from '../local/delays';
 import { ICO } from '../icons';
 import { openDateTimePicker, openSnoozeDialog } from '../widgets';
 
@@ -42,28 +42,6 @@ export function deadlineHistory(p: Pursuit) {
     ${delayTag(p)}
     ${(p.dueChanges ?? []).slice().reverse().map(c => `<div class="hint">${stamp(c.at)} 改期${c.reason ? ' · ' + esc(c.reason) : ''}<br>${stamp(c.from)} → ${stamp(c.to)}</div>`).join('')}
     </div>`;
-}
-
-export function delayBoard(items: Pursuit[]) {
-  const w = weekly(items, serverNow());
-  if (!isLocal() && items.length && !items.some(p => 'originalDue' in p || p.dueChanges)) {
-    return '<p class="hint">没有原计划记录，暂时无法统计延期和准时率。重复提醒不计入准时率。</p>';
-  }
-  return `<h2 class="stat-title">本周完成</h2>
-    <div class="stat-grid">
-      <div class="stat-card"><span>原计划准时率</span><b>${w.rate}</b></div>
-      <div class="stat-card ok"><span>按时完成</span><b>${w.timely}</b></div>
-      <div class="stat-card warn"><span>超期完成</span><b>${w.late}</b></div>
-      <div class="stat-card"><span>曾延期</span><b>${w.postponed}</b></div>
-    </div>
-    ${w.recurring ? `<p class="hint">${w.recurring} 项重复提醒没有逐期完成记录，不计入准时率</p>` : ""}
-    ${w.unknown ? `<p class="hint">未计入准时率 · ${w.unknown} 项缺少原截止时间</p>` : ""}
-    <h2 class="stat-title">反复延期 · 进行中 ${w.repeated.length} 项</h2>
-    ${w.repeated.map(p => `<div class="item" data-review="${esc(p.id)}">
-      <div class="it-main"><div class="it-title">${esc(p.text)}</div>
-      <div class="it-meta">${delayTag(p)} ${progressHtml(p)}
-      ${p.steps.length && !delays(p).stalled ? '<span class="hint">延期后有进展</span>' : ''}
-      ${stepButton(p)}</div></div><div class="it-act"><button class="btn sm ghost">查看详情</button></div></div>`).join('') || '<p class="hint">暂无反复延期事项</p>'}`;
 }
 
 export function progressHtml(p: Pursuit): string {
