@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AddStepRequest, AgentScope, AgentToken, CalendarDayOverride, CheckinState, CreatePursuitRequest,
   DayFilter, Device, Followup, FollowupAction, FollowupRequest, FocusResult, HolidayDataset,
-  Importance, LoginResponse, MyStats, NudgeLevel, Overview, Pursuit, PursuitStatus, RecurrenceRule,
+  Importance, LoginResponse, MyStats, Overview, Pursuit, PursuitStatus, RecurrenceRule,
   Role, ServerMessage, Settings, Step, StepEdit, StepState, TimeWindow, UpdatePursuitRequest,
   UpdateStepRequest, User, WorkCalendarConfig,
 } from '../../shared/types';
@@ -380,24 +380,6 @@ export function versionOf(p: Pursuit): number {
   return p.version;
 }
 
-/** 服务端还没有跟进历史路由，会话内先记住本机做过的和广播收到的动作 */
-const followupLog = new Map<string, Followup[]>();
-
-export function noteFollowup(pursuitId: string, action: FollowupAction, level: NudgeLevel = 2, note: string | null = null) {
-  const list = followupLog.get(pursuitId) ?? [];
-  // 本机动作会收到服务端广播，同一个动作记两次只会让历史变吵
-  if (list[0] && list[0].action === action && serverNow() - list[0].at < 2000) return;
-  list.unshift({
-    id: -Date.now(), pursuitId, userId: loadConfig().user?.id ?? '',
-    at: serverNow(), level, action, note,
-  });
-  followupLog.set(pursuitId, list.slice(0, 50));
-}
-
-export function cachedFollowups(pursuitId: string): Followup[] {
-  return [...(followupLog.get(pursuitId) ?? [])];
-}
-
 export const api = {
   setupStatus: () => req<{ needed: boolean }>('/setup/status'),
 
@@ -469,9 +451,7 @@ export const api = {
 
   deletePursuit: (id: string) => req<{ ok: boolean }>(`/pursuits/${id}`, { method: 'DELETE' }),
 
-  /** 服务端暂未暴露跟进历史路由；拿不到时退回会话内记录 */
-  followups: (id: string) => req<{ followups: Followup[] }>(`/pursuits/${id}/followups`)
-    .catch(() => ({ followups: cachedFollowups(id) })),
+  followups: (id: string) => req<{ followups: Followup[] }>(`/pursuits/${id}/followups`),
 
   settings: () => req<{ settings: Settings }>('/settings'),
 

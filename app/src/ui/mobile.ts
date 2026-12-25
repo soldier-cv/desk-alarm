@@ -5,11 +5,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { initUpdater, openAbout } from '../about';
 import {
   ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, dueLabel, getMachineId, getPlatform,
-  hhmm, inQuietHours, isCheckinPursuit, lateBy, loadConfig, normalizeBaseUrl, noteFollowup, onUnauthorized,
+  hhmm, inQuietHours, isCheckinPursuit, lateBy, loadConfig, normalizeBaseUrl, onUnauthorized,
   parseInput, probeServer, saveConfig,
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
   advanceStrip, advanceDueLabel,
-  DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, levelForStrength, rowActions, groupForView,
+  DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
   type ClientPlatform, type DayFilter, type Followup, type FollowupAction, type MyStats,
   type Pursuit, type PursuitStatus, type ReminderStrength,
   type ServerMessage, type Settings, type StartLead, type StepEdit,
@@ -1122,7 +1122,6 @@ async function mobileFollowup(id: string, action: FollowupAction, extra: Record<
       ...(extra.note ? { note: String(extra.note) } : {}),
       ...(extra.to ? { to: Number(extra.to) } : {}),
     });
-    noteFollowup(id, action, levelForStrength(p.strength));
     if (control.current?.id === id) control.acknowledge(action);
     removeMobileTakeover(id);
     if (action === 'checkin') {
@@ -1442,7 +1441,6 @@ function onRealtime(msg: ServerMessage) {
       void refresh();
       break;
     case 'pursuit.followed':
-      noteFollowup(msg.pursuit.id, msg.action, levelForStrength(msg.pursuit.strength));
       control.dismissedElsewhere(msg.pursuit.id);
       removeMobileTakeover(msg.pursuit.id);
       void refresh();

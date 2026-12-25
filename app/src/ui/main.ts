@@ -12,7 +12,7 @@ import { autoUpdateEnabled, initUpdater, onUpdateChange, openAbout, setAutoUpdat
 import {
   ApiError, Realtime, api, checkinStrip, clearToken, dayLabel, getMachineId, getPlatform,
   hhmm, hostOf, importanceForStrength, isCheckinPursuit, lateBy, levelForStrength, loadConfig,
-  normalizeBaseUrl, noteFollowup, onUnauthorized,
+  normalizeBaseUrl, onUnauthorized,
   parseInput, probeServer, saveConfig, serverNow, switchServer,
   versionOf, warmthOf, DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
   filterForView, countsOf, advanceStrip, advanceDueLabel, startAtOf,
@@ -1958,7 +1958,6 @@ async function runFollowup(id: string, action: FollowupAction, extra: Record<str
   try {
     localHandled.set(id, Date.now());
     const res = await api.followup(id, body);
-    noteFollowup(id, action);
     if (control.current?.id === id) control.acknowledge(action);
     if (dropTakeoverItem(id)) showTakeover();
     if (action === 'checkin') {
@@ -2564,7 +2563,6 @@ function onRealtime(msg: ServerMessage) {
       void refresh();
       break;
     case 'pursuit.followed':
-      noteFollowup(msg.pursuit.id, msg.action, levelForStrength(msg.pursuit.strength));
       control.dismissedElsewhere(msg.pursuit.id);
       if (dropTakeoverItem(msg.pursuit.id)) showTakeover();
       void refresh();

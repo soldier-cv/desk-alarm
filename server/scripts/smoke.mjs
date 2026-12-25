@@ -373,6 +373,12 @@ try {
   ok('跟进历史落库（含撤回与归档，非法动作不落库）', fuRows.rowCount === 6, `${fuRows.rowCount} 条`);
   ok('历史动作齐全', ['later', 'smaller', 'done', 'reopen', 'archive'].every((a) => fuRows.rows.some((r) => r.action === a)));
   await followups.end();
+  const fuList = await api(`/pursuits/${projId}/followups`, { token: ta });
+  ok('跟进历史路由 200 且条数一致', fuList.status === 200 && fuList.json.followups?.length === fuRows.rowCount,
+    `status=${fuList.status}, n=${fuList.json.followups?.length}`);
+  ok('跟进历史按时间倒序', fuList.json.followups?.every((f, i, a) => i === 0 || a[i - 1].at >= f.at));
+  const fuMissing = await api('/pursuits/p_missing/followups', { token: ta });
+  ok('跟进历史对不存在的推进项 404', fuMissing.status === 404, `status=${fuMissing.status}`);
 
   /* ---------------------------------------------------------- 聚焦 */
   console.log('\n今日聚焦');
