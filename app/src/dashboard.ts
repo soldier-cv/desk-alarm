@@ -5,7 +5,13 @@ import { completedBy, delays } from './local/delays';
 const DAY = 86_400_000;
 const STALE_MS = 24 * 60 * 60_000;
 
-export type FocusReason = 'delay' | 'overdue' | 'today' | 'soon' | 'stalled';
+export type DashboardScope = 'week' | 'month';
+export type FocusReason = 'delay' | 'overdue' | 'today' | 'soon' | 'stalled' | 'planned';
+
+export interface DashboardRange {
+  start: number;
+  end: number;
+}
 
 export interface DashboardTaskItem {
   pursuit: Pursuit;
@@ -19,6 +25,7 @@ export interface DashboardTaskItem {
 export interface DashboardDay {
   start: number;
   end: number;
+  /** 周一为 0，周日为 6 */
   index: number;
   today: boolean;
   items: DashboardTaskItem[];
@@ -39,8 +46,8 @@ export interface DashboardReason {
 
 export interface DashboardData {
   now: number;
-  weekStart: number;
-  weekEnd: number;
+  rangeStart: number;
+  rangeEnd: number;
   days: DashboardDay[];
   summary: {
     promised: number;
@@ -73,6 +80,27 @@ export function addLocalDays(start: number, days: number): number {
   const d = new Date(start);
   d.setDate(d.getDate() + days);
   return startOfDay(d.getTime());
+}
+
+export function addMonths(anchor: number, delta: number): number {
+  const d = new Date(anchor);
+  d.setDate(1);
+  d.setHours(0, 0, 0, 0);
+  d.setMonth(d.getMonth() + delta);
+  return d.getTime();
+}
+
+export function monthRange(anchor: number): DashboardRange {
+  const start = addMonths(anchor, 0);
+  return { start, end: addMonths(start, 1) };
+}
+
+export function dashboardRange(scope: DashboardScope, now: number, monthOffset = 0): DashboardRange {
+  if (scope === 'week') {
+    const start = mondayOf(now);
+    return { start, end: addLocalDays(start, 7) };
+  }
+  return monthRange(addMonths(now, monthOffset));
 }
 
 export function formatDuration(ms: number): string {
@@ -127,24 +155,31 @@ function compareUrgency(a: Pursuit, b: Pursuit, now: number, horizon: number): n
     || a.text.localeCompare(b.text, 'zh-CN');
 }
 
-export function buildDashboard(items: Pursuit[], now: number): DashboardData {
-  const weekStart = mondayOf(now);
-  const weekEnd = addLocalDays(weekStart, 7);
+export function buildDashboard(items: Pursuit[], now: number, range?: DashboardRange): DashboardData {
+  const fallback = dashboardRange('week', now);
+  const rangeStart = startOfDay(range?.start ?? fallback.start);
+  let rangeEnd = startOfDay(range?.end ?? fallback.end);
+  if (rangeEnd <= rangeStart) rangeEnd = addLocalDays(rangeStart, 1);
+  const rangeHasNow = now >= rangeStart && now < rangeEnd;
   const scoped = items.filter(inScope);
 
   const deliveredItems = scoped
-    .filter((p) => completedBy(p, now) && p.completedAt >= weekStart && p.completedAt < weekEnd)
+    .filter((p) => completedBy(p, now) && p.completedAt >= rangeStart && p.completedAt < rangeEnd)
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0) || a.text.localeCompare(b.text, 'zh-CN'));
   const deliveredIds = new Set(deliveredItems.map((p) => p.id));
 
   const active = scoped.filter((p) => p.status === 'active');
   const draggingItems = active
-    .filter((p) => rankMeta(p, now).dragging)
-    .sort((a, b) => compareUrgency(a, b, now, weekEnd));
+    .filter((p) => {
+      if (!rankMeta(p, now).dragging) return false;
+      if (rangeHasNow) return true;
+      return p.dueAt !== null && p.dueAt >= rangeStart && p.dueAt < rangeEnd;
+    })
+    .sort((a, b) => compareUrgency(a, b, now, rangeEnd));
   const draggingIds = new Set(draggingItems.map((p) => p.id));
 
-  const activeInWeek = active.filter((p) => p.dueAt !== null && p.dueAt >= weekStart && p.dueAt < weekEnd);
-  const inProgressItems = activeInWeek.filter((p) => !draggingIds.has(p.id));
+  const activeInRange = active.filter((p) => p.dueAt !== null && p.dueAt >= rangeStart && p.dueAt < rangeEnd);
+  const inProgressItems = activeInRange.filter((p) => !draggingIds.has(p.id));
 
   const promisedIds = new Set<string>([
     ...deliveredIds,
@@ -161,18 +196,24 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
   const rescued = deliveredItems.filter((p) => delays(p).count > 0).length;
 
   const days: DashboardDay[] = [];
-  for (let i = 0; i < 7; i++) {
-    const start = addLocalDays(weekStart, i);
-    const end = addLocalDays(weekStart, i + 1);
+  for (let dayStart = rangeStart; dayStart < rangeEnd;) {
+    const dayEnd = addLocalDays(dayStart, 1);
     const dayItems = scoped
-      .filter((p) => p.dueAt !== null && p.dueAt >= start && p.dueAt < end
+      .filter((p) => p.dueAt !== null && p.dueAt >= dayStart && p.dueAt < dayEnd
         && (p.status === 'active'
-          || (completedBy(p, now) && p.completedAt >= weekStart && p.completedAt < weekEnd)))
+          || (completedBy(p, now) && p.completedAt >= rangeStart && p.completedAt < rangeEnd)))
       .map((p) => taskItem(p, p.status !== 'active', now))
       .sort((a, b) => Number(a.done) - Number(b.done)
         || (a.pursuit.dueAt ?? 0) - (b.pursuit.dueAt ?? 0)
         || a.pursuit.text.localeCompare(b.pursuit.text, 'zh-CN'));
-    days.push({ start, end, index: i, today: now >= start && now < end, items: dayItems });
+    days.push({
+      start: dayStart,
+      end: dayEnd,
+      index: (new Date(dayStart).getDay() + 6) % 7,
+      today: now >= dayStart && now < dayEnd,
+      items: dayItems,
+    });
+    dayStart = dayEnd;
   }
 
   const todayEnd = addLocalDays(startOfDay(now), 1);
@@ -180,10 +221,11 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
   const focusItems = active
     .filter((p) => p.dueAt !== null)
     .filter((p) => {
+      if (!rangeHasNow) return p.dueAt! >= rangeStart && p.dueAt! < rangeEnd;
       const m = rankMeta(p, now);
       return m.dragging || p.dueAt! < horizon || m.staleMs >= STALE_MS;
     })
-    .sort((a, b) => compareUrgency(a, b, now, horizon))
+    .sort((a, b) => compareUrgency(a, b, now, rangeHasNow ? horizon : rangeEnd))
     .slice(0, 3)
     .map((p): DashboardFocusItem => {
       const base = taskItem(p, false, now);
@@ -193,7 +235,8 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
       const reason: FocusReason = base.delayCount > 0 ? 'delay'
         : base.overdueMs > 0 ? 'overdue'
           : dueToday ? 'today'
-            : dueSoon ? 'soon' : 'stalled';
+            : dueSoon ? 'soon'
+              : staleMs >= STALE_MS ? 'stalled' : 'planned';
       return {
         ...base,
         reason,
@@ -205,14 +248,15 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
     });
 
   const keyItems = active
-    .filter((p) => p.strength === 'strong')
+    .filter((p) => p.strength === 'strong'
+      && (rangeHasNow || (p.dueAt !== null && p.dueAt >= rangeStart && p.dueAt < rangeEnd)))
     .sort((a, b) => compareUrgency(a, b, now, horizon))
     .map((p) => taskItem(p, false, now));
 
   const reasonMap = new Map<string, number>();
   for (const p of scoped) {
     for (const c of p.dueChanges ?? []) {
-      if (c.at < weekStart || c.at >= weekEnd) continue;
+      if (c.at < rangeStart || c.at >= rangeEnd) continue;
       if (c.from === null || c.to === null || c.to <= c.from) continue;
       const label = c.reason?.trim();
       if (!label) continue;
@@ -225,8 +269,8 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
 
   return {
     now,
-    weekStart,
-    weekEnd,
+    rangeStart,
+    rangeEnd,
     days,
     summary: {
       promised,
@@ -245,8 +289,7 @@ export function buildDashboard(items: Pursuit[], now: number): DashboardData {
     draggingItems,
     keyItems,
     reasons,
-    recurringDelivered: deliveredItems.length - deliveredItems.filter((p) => !p.recurrence).length,
+    recurringDelivered: deliveredItems.filter((p) => !!p.recurrence).length,
     unknownDueDelivered: deliveredItems.filter((p) => !p.recurrence && p.originalDue == null).length,
   };
 }
-

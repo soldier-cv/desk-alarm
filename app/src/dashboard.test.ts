@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Pursuit, Step } from '../../shared/types';
-import { buildDashboard, formatDuration } from './dashboard';
+import { buildDashboard, dashboardRange, formatDuration } from './dashboard';
 
 const NOW = new Date(2026, 11, 25, 12, 0, 0).getTime(); // 周五，12 月 21 日周一开始
 const at = (day: number, hour = 9, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
@@ -154,5 +154,29 @@ describe('推进看板聚合', () => {
     expect(formatDuration(25 * 60_000)).toBe('25 分钟');
     expect(formatDuration(2 * H + 5 * 60_000)).toBe('2 小时 5 分');
     expect(formatDuration(26 * H)).toBe('1 天 2 小时');
+  });
+
+  it('月视图按自然月生成每天并只统计当月范围', () => {
+    const range = dashboardRange('month', NOW);
+    expect(new Date(range.start).getFullYear()).toBe(2026);
+    expect(new Date(range.start).getMonth()).toBe(11);
+    expect(new Date(range.end).getMonth()).toBe(0);
+    const inMonth = pursuit({ id: 'in', text: '本月事项', dueAt: new Date(2026, 11, 26, 10).getTime() });
+    const outMonth = pursuit({ id: 'out', text: '下月事项', dueAt: new Date(2027, 0, 2, 10).getTime() });
+    const d = buildDashboard([inMonth, outMonth], NOW, range);
+    expect(d.days).toHaveLength(31);
+    expect(d.days[0].index).toBe(1);
+    expect(d.days.find((x) => new Date(x.start).getDate() === 26)?.items.map((it) => it.pursuit.id)).toEqual(['in']);
+    expect(d.summary.promised).toBe(1);
+    expect(d.focusItems.map((f) => f.pursuit.id)).toEqual(['in']);
+  });
+
+  it('月视图支持前后翻月', () => {
+    const prev = dashboardRange('month', NOW, -1);
+    expect(new Date(prev.start).getMonth()).toBe(10);
+    expect(new Date(prev.end).getMonth()).toBe(11);
+    const next = dashboardRange('month', NOW, 1);
+    expect(new Date(next.start).getMonth()).toBe(0);
+    expect(new Date(next.start).getFullYear()).toBe(2027);
   });
 });

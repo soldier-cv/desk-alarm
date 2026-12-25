@@ -167,6 +167,16 @@ export function isWorkday(dayKey: string, config?: WorkCalendarConfig | null): b
   return resolveCalendarDay(dayKey, config).isWorkday;
 }
 
+/** 从给定时刻的下一天开始找下一个工作日，保留原时分秒 */
+export function nextWorkdayAt(ms: number, config?: WorkCalendarConfig | null): number | null {
+  const d = new Date(ms);
+  for (let i = 0; i < 60; i++) {
+    d.setDate(d.getDate() + 1);
+    if (isWorkday(dayKeyOf(d.getTime()), config)) return d.getTime();
+  }
+  return null;
+}
+
 export function matchesDayFilter(
   dayKey: string, filter: DayFilter | undefined, config?: WorkCalendarConfig | null,
 ): boolean {
