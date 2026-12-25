@@ -1,5 +1,4 @@
 import { dueLabel, serverNow, staleLabel, type Pursuit } from '../api';
-import { isLocal } from '../local/runtime';
 import { delays } from '../local/delays';
 import { ICO } from '../icons';
 import { openDateTimePicker, openSnoozeDialog } from '../widgets';
@@ -34,14 +33,6 @@ export function stepButton(p: Pursuit) {
   if (!next || p.status !== 'active') return '';
   return `<button type="button" class="btn sm tonal next-action" data-next="${esc(next.id)}" data-id="${esc(p.id)}"
     title="点击完成这一步：${esc(next.text)}" aria-label="完成下一步：${esc(next.text)}">${ICO.check(13)}<span class="next-lbl">下一步：${esc(next.text)}</span></button>`;
-}
-
-export function deadlineHistory(p: Pursuit) {
-  const stamp = (t?: number | null) => t === undefined ? '未知' : t === null ? '未设置' : new Date(t).toLocaleString('zh-CN');
-  return `<div class="fld"><label>原计划截止 · ${stamp(p.originalDue)}</label>
-    ${delayTag(p)}
-    ${(p.dueChanges ?? []).slice().reverse().map(c => `<div class="hint">${stamp(c.at)} 改期${c.reason ? ' · ' + esc(c.reason) : ''}<br>${stamp(c.from)} → ${stamp(c.to)}</div>`).join('')}
-    </div>`;
 }
 
 export function progressHtml(p: Pursuit): string {

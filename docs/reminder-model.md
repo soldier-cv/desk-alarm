@@ -57,7 +57,7 @@ L1–L5 用「停滞多久」当主时钟，导致用户明明写了截止时间
 
 ### 逾期归档
 
-`archiveAfterDays` 为服务端配置项（默认 30 天），按 `dueAt` 计算；超期自动 `status=archived`，并在跟进历史写 note「截止已过 N 天，自动归档」。强弱一视同仁。
+`archiveAfterDays` 为服务端配置项（默认 30 天），按 `dueAt` 计算；超期自动 `status=archived`，并在推进时间线写 note「截止已过 N 天，自动归档」。强弱一视同仁。
 
 ## 数据表示
 

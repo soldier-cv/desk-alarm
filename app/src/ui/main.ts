@@ -1,4 +1,5 @@
-import { askDelay, deadlineHistory, delayTag, entryTime, progressHtml } from './deadlines';
+import { askDelay, delayTag, entryTime, progressHtml } from './deadlines';
+import { buildTimeline, type TimelineEntry } from '../timeline';
 import { buildDashboard, formatDuration, type DashboardDay, type DashboardData, type DashboardFocusItem, type DashboardTaskItem } from '../dashboard';
 import { captureOwner } from './capture-owner';
 import { isLocal, startLocal } from '../local/runtime';
@@ -27,7 +28,7 @@ import {
   ALLDAY_WINDOWS_TEXT, WORKDAY_WINDOWS_TEXT, buildRecurrence, completionLabel, fieldsFor,
   ruleFields, type Freq, type RuleFields,
 } from './recurrence-form';
-import { checkinSummary, friendlyScheduleError, mountWorkCalendar, openCreateCheckinDialog } from './calendar-panel';
+import { checkinSummary, friendlyScheduleError, mountWorkCalendar, openCreateCheckinDialog, openWorkCalendarDialog } from './calendar-panel';
 import { FollowupController } from '../alarm';
 import { ICO } from '../icons';
 import { avatar } from './identity';
@@ -82,16 +83,14 @@ function send(name: string, payload: unknown = {}) {
   void emit(name, payload).catch(() => {});
 }
 
-type View = PursuitView | 'calendar' | 'mystats' | 'dashboard' | 'tokens' | 'settings';
+type PlanFilter = 'plan' | 'done' | 'archived';
+type View = 'today' | 'plan' | 'mystats' | 'dashboard' | 'tokens' | 'settings';
 
 const VIEWS: Record<View, string> = {
   today: '今日待办',
   plan: '计划',
-  calendar: '工作日历',
-  done: '已完成',
-  archived: '已归档',
   mystats: '推进看板',
-  dashboard: '系统看板',
+  dashboard: '运行状态',
   tokens: 'Agent 令牌',
   settings: '设置',
 };
@@ -101,6 +100,7 @@ const RAIL_KEY = 'deskalarm.rail';
 
 const state = {
   view: 'today' as View,
+  planFilter: 'plan' as PlanFilter,
   focus: null as FocusResult | null,
   all: [] as Pursuit[],
   pursuits: [] as Pursuit[],
@@ -517,7 +517,7 @@ function renderShell() {
       <div class="sb-foot">
         ${u?.role === 'admin' ? `
         <button type="button" class="nav" data-view="dashboard" id="nav-dashboard">
-          <span class="nav-ico">${ICO.dashboard(19)}</span><span class="nav-txt">系统看板</span>
+          <span class="nav-ico">${ICO.dashboard(19)}</span><span class="nav-txt">运行状态</span>
         </button>` : ''}
         <div class="sb-user-row">
           <div class="sb-user-id" id="btn-user" title="当前用户设置">
@@ -758,10 +758,6 @@ async function setViewAsync(v: View, id: string) {
   loadFollowups(id, true);
 }
 
-function countOf(s: PursuitStatus): number {
-  return state.counts?.counts?.[s] ?? 0;
-}
-
 function countAll(): number {
   const counts = state.counts?.counts;
   return counts ? Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0) : 0;
@@ -772,10 +768,7 @@ function renderSidebar() {
   const nav: Array<[View, string, string, number, boolean]> = [
     ['today', '今日待办', ICO.today(19), state.counts?.today ?? 0, overdueCount > 0],
     ['plan', '计划', ICO.plan(19), state.counts?.todo ?? 0, false],
-    ['calendar', '工作日历', ICO.calendar(19), 0, false],
     ['mystats', '推进看板', ICO.stats(19), 0, false],
-    ['done', '已完成', ICO.done(19), countOf('done'), false],
-    ['archived', '已归档', ICO.archive(19), countOf('archived'), false],
   ];
   const host = document.getElementById('sidebar');
   if (!host) return;
@@ -788,10 +781,6 @@ function renderSidebar() {
       </button>`).join('')}
     ${isLocal() ? '' : `<div class="nav-sep"></div>
     <div class="nav-head">协同与设备</div>
-    <button type="button" class="nav ${state.view === 'tokens' ? 'on' : ''}" data-view="tokens" title="Agent 令牌">
-      <span class="nav-ico">${ICO.token(19)}</span>
-      <span class="nav-txt">Agent 令牌</span>
-    </button>
     <div class="dev-list">
       ${state.devices.map((d) => `
         <div class="dev-pill" title="${esc(d.platform)} · ${esc(d.lastIp ?? '无 IP')}">
@@ -837,7 +826,7 @@ function rowHtml(p: Pursuit): string {
 }
 
 function groupPursuits(list: Pursuit[]): PursuitGroup[] {
-  if (state.view === 'done' || state.view === 'archived') return [{ title: '', items: list }];
+  if (state.view === 'plan' && state.planFilter !== 'plan') return [{ title: '', items: list }];
   return groupForView(list, state.view === 'plan' ? 'plan' : 'today');
 }
 
@@ -994,18 +983,16 @@ function todayTail(): string {
   </div>`;
 }
 
-function renderCalendarView(box: HTMLElement) {
-  if (box.querySelector('.cal-page')) return;
-  const s = loadConfig().settings;
-  box.innerHTML = `<div class="cal-page">
-    <section class="set-card">
-      <div id="cal-page-host"></div>
-    </section>
+function planFilterBar(): string {
+  const count = (s: PursuitStatus) => state.counts?.counts?.[s] ?? 0;
+  const items: Array<[PlanFilter, string, number]> = [
+    ['plan', '未完成', state.counts?.todo ?? 0],
+    ['done', '已完成', count('done')],
+    ['archived', '已归档', count('archived')],
+  ];
+  return `<div class="chip-bar desk-plan-bar">
+    ${items.map(([v, label, n]) => `<button type="button" class="f-chip ${state.planFilter === v ? 'on' : ''}" data-plan-filter="${v}">${label} ${n}</button>`).join('')}
   </div>`;
-  mountWorkCalendar(box.querySelector<HTMLElement>('#cal-page-host')!, s.calendar, {
-    wide: true,
-    onSaved: () => void refresh(),
-  });
 }
 
 function renderList() {
@@ -1013,28 +1000,30 @@ function renderList() {
   if (state.view === 'dashboard') { renderDashboard(box); return; }
   if (state.view === 'tokens') { renderTokens(box); return; }
   if (state.view === 'settings') { renderSettingsView(box); return; }
-  if (state.view === 'calendar') { renderCalendarView(box); return; }
   if (state.view === 'mystats') { renderStatsView(box); return; }
 
-  const emptyCopy: Partial<Record<View, [string, string]>> = {
-    today: [ICO.today(24), '今日无到期事项'],
-    plan: [ICO.plan(24), '暂无计划'],
-    done: [ICO.done(24), '暂无已完成事项'],
-    archived: [ICO.archive(24), '暂无归档'],
-  };
+  const isPlan = state.view === 'plan';
+  const emptyCopy: [string, string] = state.view === 'today'
+    ? [ICO.today(24), '今日无到期事项']
+    : state.planFilter === 'done'
+      ? [ICO.done(24), '暂无已完成事项']
+      : state.planFilter === 'archived'
+        ? [ICO.archive(24), '暂无归档']
+        : [ICO.plan(24), '暂无计划'];
+  const planBar = isPlan ? planFilterBar() : '';
   const checkins = state.view === 'today' ? checkinStripHtml() : '';
   const strip = state.view === 'today' ? stripHtml() : '';
   if (!state.pursuits.length) {
-    const [ico, title] = emptyCopy[state.view] ?? [ICO.todo(24), '空的'];
+    const [ico, title] = emptyCopy;
     const bridge = state.view === 'today' ? todayBridge() : '';
-    box.innerHTML = `${checkins}<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b></div>${bridge}${strip}`;
+    box.innerHTML = `${planBar}${checkins}<div class="empty"><div class="empty-ico">${ico}</div><b>${title}</b></div>${bridge}${strip}`;
     return;
   }
 
-  const cards = state.view === 'plan' ? projectCards(state.all) + projectRollupHtml() : '';
+  const cards = isPlan && state.planFilter === 'plan' ? projectCards(state.all) + projectRollupHtml() : '';
   const groups = groupPursuits(state.pursuits);
   const tail = state.view === 'today' ? todayTail() : '';
-  box.innerHTML = `${checkins}${cards}${groups.map((g) => `
+  box.innerHTML = `${planBar}${checkins}${cards}${groups.map((g) => `
     ${g.title ? `<div class="group${g.hot ? ' hot' : ''}"><span>${g.title}</span><span class="g-cnt">${g.items.length}</span><span class="line"></span></div>` : ''}
     ${g.items.map(rowHtml).join('')}`).join('')}${strip}${tail}`;
 }
@@ -1138,8 +1127,7 @@ function renderEditor() {
           <span class="trigger-arrow">${ICO.chevronDown(15)}</span></button>
         <div id="f-rule-extra" class="${locked ? 'ed-locked-block' : ''}" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
 
-      ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
-      <div class="fld" id="f-followups"><label>跟进历史</label>${followupsHtml()}</div>
+      <div class="fld" id="f-timeline"><label>推进时间线</label>${timelineHtml(p)}</div>
     </div>
 
     <div class="ed-foot">
@@ -1184,7 +1172,7 @@ function renderEditor() {
 
 function renderAll() {
   if (!document.getElementById('list')) return;
-  const isFullPage = state.view === 'settings' || state.view === 'calendar' ||
+  const isFullPage = state.view === 'settings' ||
     state.view === 'mystats' || state.view === 'dashboard' || state.view === 'tokens';
   const showCapture = state.view === 'today' || state.view === 'plan';
   const capBar = document.getElementById('capture-bar');
@@ -1306,6 +1294,14 @@ function renderSettingsView(box: HTMLElement) {
       <div id="set-calendar-host"></div>
     </section>
 
+    ${isLocal() ? '' : `<section class="set-card" id="set-automation">
+      <h2>自动化与接入</h2>
+      <div class="set-row">
+        <div><b>Agent 令牌</b><small>供 MCP 与 Agent REST API 使用，可签发或撤销当前账号的令牌。</small></div>
+        <button type="button" class="btn sm tonal" id="set-tokens">管理令牌</button>
+      </div>
+    </section>`}
+
     <section class="set-card">
       <h2>提醒与设备自检</h2>
       <div class="set-row">
@@ -1424,6 +1420,8 @@ function renderSettingsView(box: HTMLElement) {
   $<HTMLButtonElement>('#set-about').onclick = () => openAbout();
   $<HTMLButtonElement>('#set-ping').onclick = () => void native('ping', { title: '试响', body: '能听到声音就说明这台设备通知正常' });
   $<HTMLButtonElement>('#set-save').onclick = () => void saveSettingsForm();
+  const tokensBtn = document.getElementById('set-tokens') as HTMLButtonElement | null;
+  if (tokensBtn) tokensBtn.onclick = () => setView('tokens');
   const calHost = box.querySelector<HTMLElement>('#set-calendar-host');
   if (calHost) mountWorkCalendar(calHost, s.calendar, { onSaved: () => void refresh() });
   $<HTMLButtonElement>('#log-save').onclick = () => void saveLogPolicy();
@@ -1870,6 +1868,7 @@ function renderTokens(box: HTMLElement) {
   if (!box.querySelector('.tokens')) {
     box.innerHTML = `
       <div class="tokens">
+        <div class="tokens-head"><button type="button" class="btn sm ghost" id="tk-back">← 返回设置</button></div>
         <div class="dash-grid">
           <section class="dash-card">
             <h3>我的 Agent 令牌</h3><div id="tk-list" class="agent-list">读取中…</div>
@@ -1932,6 +1931,7 @@ function renderTokens(box: HTMLElement) {
       const ok = await copyText(plain);
       hint.textContent = ok ? '已复制令牌' : '复制失败，请手动选中';
     };
+    box.querySelector<HTMLButtonElement>('#tk-back')!.onclick = () => setView('settings');
   }
   void loadAgentTokens(box);
 }
@@ -1966,19 +1966,52 @@ async function loadAgentTokens(box: HTMLElement) {
 
 /* ------------------------------------------------------------ 选中与排期 */
 
-function followupsHtml(): string {
-  if (state.followupsState === 'error') return '<div class="hint">跟进历史加载失败，请检查服务端连接或版本。</div>';
-  if (state.followupsState !== 'ok') return '<div class="hint">读取跟进记录中…</div>';
-  if (!state.followups.length) return '<div class="hint">还没有跟进记录。</div>';
-  return `<div class="fu-list">${state.followups.map((f) => `
-    <div class="fu-row"><span class="mono">${esc(new Date(f.at).toLocaleString('zh-CN'))}</span>
-      <span class="tag">${f.level === 4 ? '强提醒' : '弱提醒'}</span><b>${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}</b>
-      ${f.note ? `<span>${esc(f.note)}</span>` : ''}</div>`).join('')}</div>`;
+function timelineStamp(ts: number): string {
+  const d = new Date(ts);
+  const md = `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ts)}`;
+  return d.getFullYear() === new Date(serverNow()).getFullYear() ? md : `${d.getFullYear()}/${md}`;
 }
 
-function paintFollowups() {
-  const box = document.getElementById('f-followups');
-  if (box) box.innerHTML = `<label>跟进历史</label>${followupsHtml()}`;
+function timelineActionLabel(e: TimelineEntry): string {
+  if (e.kind === 'followup') return FOLLOWUP_ACTION_LABEL[e.action!] ?? e.action!;
+  if (e.from === null && e.to !== null) return '设定截止';
+  if (e.from !== null && e.to === null) return '清除截止';
+  if (e.from != null && e.to != null && e.to > e.from) return '改期 · 延后';
+  if (e.from != null && e.to != null && e.to < e.from) return '改期 · 提前';
+  return '调整截止';
+}
+
+function timelineHtml(p: Pursuit): string {
+  const head = `<div class="tl-head">
+    <span>原计划截止 · ${p.originalDue == null ? '未设置' : esc(timelineStamp(p.originalDue))}</span>
+    ${delayTag(p)}
+  </div>`;
+  if (state.followupsState === 'error') return `${head}<div class="hint">推进历史加载失败，请检查服务端连接或版本。</div>`;
+  if (state.followupsState !== 'ok') return `${head}<div class="hint">读取推进记录中…</div>`;
+  const entries = buildTimeline(p, state.followups);
+  if (!entries.length) return `${head}<div class="hint">还没有推进记录。</div>`;
+  return `${head}<div class="tl-list">${entries.map((e) => {
+    const change = e.kind === 'due' || e.from !== undefined || e.to !== undefined
+      ? `<div class="tl-change">${e.from == null ? '未设置' : esc(timelineStamp(e.from))} → ${e.to == null ? '未设置' : esc(timelineStamp(e.to))}</div>`
+      : '';
+    return `<div class="tl-row">
+      <div class="tl-row-top">
+        <span class="tl-time mono">${esc(timelineStamp(e.at))}</span>
+        ${e.kind === 'followup' ? `<span class="tag">${e.level === 4 ? '强提醒' : '弱提醒'}</span>` : ''}
+        <b class="tl-action">${esc(timelineActionLabel(e))}</b>
+        ${e.note ? `<span class="tl-note">${esc(e.note)}</span>` : ''}
+      </div>
+      ${change}
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function paintTimeline() {
+  const box = document.getElementById('f-timeline');
+  if (!box) return;
+  const p = findPursuit(state.selected);
+  if (!p) return;
+  box.innerHTML = `<label>推进时间线</label>${timelineHtml(p)}`;
 }
 
 function loadFollowups(id: string, reset = false) {
@@ -1987,18 +2020,18 @@ function loadFollowups(id: string, reset = false) {
   if (reset) {
     state.followups = [];
     state.followupsState = 'loading';
-    paintFollowups();
+    paintTimeline();
   }
   void api.followups(id).then((r) => {
     if (seq !== followupsSeq || state.selected !== id) return;
     state.followups = r.followups;
     state.followupsState = 'ok';
-    paintFollowups();
+    paintTimeline();
   }).catch(() => {
     if (seq !== followupsSeq || state.selected !== id) return;
     state.followups = [];
     state.followupsState = 'error';
-    paintFollowups();
+    paintTimeline();
   });
 }
 
@@ -2047,11 +2080,12 @@ async function refresh() {
   state.counts = countsOf(allRes.all);
   if (focus) state.focus = focus;
 
-  if (view === 'settings' || view === 'calendar' || view === 'mystats' || view === 'dashboard' || view === 'tokens') {
+  if (view === 'settings' || view === 'mystats' || view === 'dashboard' || view === 'tokens') {
     renderAll();
     return;
   }
-  state.pursuits = [...filterForView(state.all, view as PursuitView)].sort((a, b) =>
+  const filter = view === 'plan' ? state.planFilter : view;
+  state.pursuits = [...filterForView(state.all, filter)].sort((a, b) =>
     (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.importanceSort - b.importanceSort);
   if (state.selected && !findPursuit(state.selected)) state.selected = null;
   renderAll();
@@ -2244,6 +2278,17 @@ async function finishStep(id: string, step: string) {
 
 function onListClick(ev: Event) {
   const t = ev.target as HTMLElement;
+  const planFilterBtn = t.closest<HTMLElement>('[data-plan-filter]');
+  if (planFilterBtn) {
+    const next = planFilterBtn.dataset.planFilter as PlanFilter;
+    if (next !== state.planFilter) {
+      state.planFilter = next;
+      const box = $<HTMLElement>('#list');
+      if (box) box.scrollTop = 0;
+      void refresh();
+    }
+    return;
+  }
   if (t.closest('[data-new-checkin]')) {
     openCreateCheckinDialog({
       onCreated: async (pursuit) => {
@@ -2257,7 +2302,14 @@ function onListClick(ev: Event) {
   const next = t.closest<HTMLElement>('[data-next]');
   if (next) { void finishStep(next.dataset.id!, next.dataset.next!); return; }
   const review = t.closest<HTMLElement>('[data-review]');
-  if (review) { void setViewAsync('plan', review.dataset.review!).then(() => selectPursuit(review.dataset.review!)); return; }
+  if (review) {
+    const id = review.dataset.review!;
+    const target = findPursuit(id);
+    if (target?.status === 'done' || target?.status === 'archived') state.planFilter = target.status;
+    else if (target) state.planFilter = 'plan';
+    void setViewAsync('plan', id);
+    return;
+  }
   const del = t.closest<HTMLElement>('[data-del]');
   if (del) { void confirmAndDelete(del.dataset.del!); return; }
   const fa = t.closest<HTMLElement>('[data-follow]');
@@ -2342,7 +2394,7 @@ function onEditorClick(ev: Event) {
       return;
     }
     case 'open-calendar':
-      setView('calendar');
+      openWorkCalendarDialog({ onSaved: () => void refresh() });
       return;
     case 'clear-due': savePatch({ dueAt: null }); return;
     case 'clone': void runClone(p.id); return;

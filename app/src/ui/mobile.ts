@@ -1,4 +1,5 @@
-import { askDelay, deadlineHistory, delayTag, entryTime, stepButton } from './deadlines';
+import { askDelay, delayTag, entryTime, stepButton } from './deadlines';
+import { buildTimeline, type TimelineEntry } from '../timeline';
 import { buildDashboard, formatDuration, type DashboardData, type DashboardDay, type DashboardFocusItem, type DashboardTaskItem } from '../dashboard';
 import { isLocal, startLocal } from '../local/runtime';
 import { modeCard, prepareMode, switchButton, wireMode } from '../local/ui';
@@ -855,17 +856,49 @@ function findPursuit(id: string | null): Pursuit | undefined {
   return allPursuits.find((p) => p.id === id) ?? pursuits.find((p) => p.id === id);
 }
 
-function followupsDetailHtml(): string {
-  if (followupsState === 'error') return '<div class="set-val">跟进历史加载失败，请检查服务端连接或版本。</div>';
-  if (followupsState !== 'ok') return '<div class="set-val">读取跟进记录中…</div>';
-  if (!followups.length) return '<div class="set-val">还没有跟进记录。</div>';
-  return followups.map((f) => `
-    <div class="set-val" style="padding:6px 0">${esc(new Date(f.at).toLocaleString('zh-CN'))} · ${f.level === 4 ? '强提醒' : '弱提醒'} · ${esc(FOLLOWUP_ACTION_LABEL[f.action] ?? f.action)}${f.note ? ` · ${esc(f.note)}` : ''}</div>`).join('');
+function mbTimelineStamp(ts: number): string {
+  const d = new Date(ts);
+  const md = `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ts)}`;
+  return d.getFullYear() === new Date(serverNow()).getFullYear() ? md : `${d.getFullYear()}/${md}`;
+}
+
+function mbTimelineLabel(e: TimelineEntry): string {
+  if (e.kind === 'followup') return FOLLOWUP_ACTION_LABEL[e.action!] ?? e.action!;
+  if (e.from === null && e.to !== null) return '设定截止';
+  if (e.from !== null && e.to === null) return '清除截止';
+  if (e.from != null && e.to != null && e.to > e.from) return '改期 · 延后';
+  if (e.from != null && e.to != null && e.to < e.from) return '改期 · 提前';
+  return '调整截止';
+}
+
+function timelineDetailHtml(p: Pursuit): string {
+  const head = `<div class="tl-head"><span>原计划截止 · ${p.originalDue == null ? '未设置' : esc(mbTimelineStamp(p.originalDue))}</span>${delayTag(p)}</div>`;
+  if (followupsState === 'error') return `${head}<div class="set-val">推进历史加载失败，请检查服务端连接或版本。</div>`;
+  if (followupsState !== 'ok') return `${head}<div class="set-val">读取推进记录中…</div>`;
+  const entries = buildTimeline(p, followups);
+  if (!entries.length) return `${head}<div class="set-val">还没有推进记录。</div>`;
+  return `${head}<div class="tl-list">${entries.map((e) => {
+    const change = e.kind === 'due' || e.from !== undefined || e.to !== undefined
+      ? `<div class="tl-change">${e.from == null ? '未设置' : esc(mbTimelineStamp(e.from))} → ${e.to == null ? '未设置' : esc(mbTimelineStamp(e.to))}</div>`
+      : '';
+    return `<div class="tl-row">
+      <div class="tl-row-top">
+        <span class="tl-time mono">${esc(mbTimelineStamp(e.at))}</span>
+        ${e.kind === 'followup' ? `<span class="mb-tag">${e.level === 4 ? '强提醒' : '弱提醒'}</span>` : ''}
+        <b class="tl-action">${esc(mbTimelineLabel(e))}</b>
+        ${e.note ? `<span class="tl-note">${esc(e.note)}</span>` : ''}
+      </div>
+      ${change}
+    </div>`;
+  }).join('')}</div>`;
 }
 
 function paintMobileFollowups() {
-  const box = document.getElementById('d-followups');
-  if (box) box.innerHTML = followupsDetailHtml();
+  const box = document.getElementById('d-timeline');
+  if (!box) return;
+  const p = findPursuit(selectedId);
+  if (!p) return;
+  box.innerHTML = timelineDetailHtml(p);
 }
 
 function loadFollowups(id: string, reset = false) {
@@ -1051,9 +1084,8 @@ function renderDetail() {
       </div>
 
       <div class="set-group">
-        ${isLocal() || p.dueChanges ? deadlineHistory(p) : ""}
-        <h3>跟进历史</h3>
-        <div id="d-followups">${followupsDetailHtml()}</div>
+        <h3>推进时间线</h3>
+        <div id="d-timeline">${timelineDetailHtml(p)}</div>
       </div>
 
       <div class="set-group detail-acts">
@@ -1432,6 +1464,113 @@ function openServerSheet() {
   });
 }
 
+function openMobileTokensSheet() {
+  if (isLocal()) return;
+  const mask = document.createElement('div');
+  mask.className = 'md-mask sheet-mode';
+  const dlg = document.createElement('div');
+  dlg.className = 'md-dialog sm';
+  dlg.innerHTML = `
+    <div class="md-drag-bar"></div>
+    <div class="md-dialog-head">
+      <h3>Agent 令牌</h3>
+      <button type="button" class="wd-btn icon" id="mt-close" aria-label="关闭">${ICO.close(18)}</button>
+    </div>
+    <div class="md-dialog-body">
+      <div class="set-field"><label>名称</label><input class="wd-input" id="mt-name" placeholder="如「Claude Code」" autocomplete="off"></div>
+      <div class="set-field"><label>权限</label>
+        <select class="m-select" id="mt-scope">
+          <option value="write">读写</option>
+          <option value="read">只读</option>
+        </select>
+      </div>
+      <div class="set-field"><label>绑定 machine-id（可选）</label><input class="wd-input mono" id="mt-mid" placeholder="留空则不绑定设备" autocomplete="off"></div>
+      <button type="button" class="btn tonal block" id="mt-issue">签发新令牌</button>
+      <div class="probe" id="mt-msg">令牌只显示一次，复制后妥善保存</div>
+      <div class="set-field" style="margin-top:10px"><input class="wd-input mono" id="mt-plain" readonly placeholder="新令牌（仅显示一次）"></div>
+      <button type="button" class="btn solid block" id="mt-copy">复制新令牌</button>
+      <div class="set-field" style="margin-top:16px"><label>已有令牌</label><div id="mt-list">读取中…</div></div>
+    </div>
+    <div class="md-dialog-foot"><button type="button" class="wd-btn" id="mt-done">关闭</button></div>`;
+  mask.appendChild(dlg);
+  document.body.appendChild(mask);
+  const close = () => mask.remove();
+  dlg.querySelector('#mt-close')!.addEventListener('click', close);
+  dlg.querySelector('#mt-done')!.addEventListener('click', close);
+  mask.addEventListener('mousedown', (ev) => { if (ev.target === mask) close(); });
+  void getMachineId().then((id) => {
+    const el = dlg.querySelector<HTMLInputElement>('#mt-mid');
+    if (el && id && !el.value) el.value = id;
+  });
+
+  const list = dlg.querySelector<HTMLElement>('#mt-list')!;
+  const msg = dlg.querySelector<HTMLElement>('#mt-msg')!;
+  const plain = dlg.querySelector<HTMLInputElement>('#mt-plain')!;
+  const loadList = async () => {
+    try {
+      const { tokens } = await api.agentTokens();
+      list.innerHTML = tokens.length
+        ? tokens.map((t) => `<div class="mb-token-row">
+            <span><b>${esc(t.name)}</b><small class="mono">${esc(t.prefix)}… · ${t.scope === 'read' ? '只读' : '读写'}</small></span>
+            <button type="button" class="btn sm danger" data-revoke="${esc(t.id)}">撤销</button>
+          </div>`).join('')
+        : '<div class="set-val">还没有 Agent 令牌</div>';
+      list.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach((b) => {
+        b.onclick = async () => {
+          const ok = await openConfirmDialog({
+            title: '撤销这个 Agent 令牌？',
+            detail: '撤销后使用该令牌的 Agent 会立即失去访问权限。',
+            confirmText: '撤销', danger: true,
+          });
+          if (!ok) return;
+          try {
+            await api.revokeAgentToken(b.dataset.revoke!);
+            void loadList();
+          } catch (e) { msg.textContent = msgOf(e); msg.className = 'probe bad'; }
+        };
+      });
+    } catch (e) {
+      list.innerHTML = `<div class="probe bad">${esc(msgOf(e))}</div>`;
+    }
+  };
+  const copyPlain = async (text: string): Promise<boolean> => {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.cssText = 'position:fixed;opacity:0;top:0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy'); ta.remove();
+      return ok;
+    }
+  };
+  dlg.querySelector<HTMLButtonElement>('#mt-issue')!.onclick = async (ev) => {
+    const name = dlg.querySelector<HTMLInputElement>('#mt-name')!.value.trim();
+    if (!name) { msg.textContent = '先给令牌起个名字'; msg.className = 'probe bad'; return; }
+    const scope = (dlg.querySelector<HTMLSelectElement>('#mt-scope')!.value === 'read' ? 'read' : 'write') as 'read' | 'write';
+    const machineId = dlg.querySelector<HTMLInputElement>('#mt-mid')!.value.trim();
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    msg.textContent = '签发中…'; msg.className = 'probe';
+    try {
+      const r = await api.issueAgentToken({ name, scope, ...(machineId ? { machineId } : {}) });
+      plain.value = r.plain;
+      msg.textContent = '已签发，令牌只显示这一次'; msg.className = 'probe ok';
+      dlg.querySelector<HTMLInputElement>('#mt-name')!.value = '';
+      void loadList();
+    } catch (e) {
+      msg.textContent = msgOf(e); msg.className = 'probe bad';
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  dlg.querySelector<HTMLButtonElement>('#mt-copy')!.onclick = async () => {
+    if (!plain.value) { msg.textContent = '还没有新令牌可复制'; msg.className = 'probe bad'; return; }
+    const ok = await copyPlain(plain.value);
+    msg.textContent = ok ? '已复制令牌' : '复制失败，请手动选中'; msg.className = ok ? 'probe ok' : 'probe bad';
+  };
+  void loadList();
+}
+
 function renderSettings() {
   const host = document.getElementById('v-settings')!;
   const u = loadConfig().user;
@@ -1473,6 +1612,10 @@ function renderSettings() {
       <h3>工作日历</h3>
       <div id="m-calendar-host"></div>
     </div>
+    ${isLocal() ? '' : `<div class="set-group">
+      <h3>自动化</h3>
+      <button type="button" class="btn tonal block" id="m-agent-tokens">Agent 令牌</button>
+    </div>`}
     <div class="set-group">
       <h3>外观主题</h3>
       <div class="set-val">头像颜色跟随账号，切换主题时调整明暗。</div>
@@ -1518,6 +1661,8 @@ function renderSettings() {
   };
   const mCalHost = host.querySelector<HTMLElement>('#m-calendar-host');
   if (mCalHost) mountWorkCalendar(mCalHost, s.calendar, { compact: true, onSaved: () => void refresh() });
+  const tokensBtn = document.getElementById('m-agent-tokens') as HTMLButtonElement | null;
+  if (tokensBtn) tokensBtn.onclick = () => openMobileTokensSheet();
   document.getElementById('m-theme-seg')!.addEventListener('click', (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-theme-id]');
     if (!b) return;
