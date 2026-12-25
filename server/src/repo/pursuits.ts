@@ -8,6 +8,7 @@ import {
 import { initialIntervalDue, realignDueForCalendar } from '../policy.js';
 import { one, rows, toDt, toMs, tx, type Tx } from '../db.js';
 import { ackPendingForPursuit } from './nudges.js';
+import { insertAudit } from './audit.js';
 import { getSettings } from './settings.js';
 import { completeAllSteps, insertSteps, mapStep, type StepRow } from './steps.js';
 
@@ -228,7 +229,13 @@ export async function updatePursuit(
   id: string, userId: string, req: UpdatePursuitRequest,
 ): Promise<Pursuit | null> {
   const changed = await tx(async (q) => {
+    const before = await q.one<{ text: string; note: string | null; project: string | null; status: string }>(
+      'SELECT text, note, project, status FROM pursuits WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [id, userId],
+    );
+    if (!before) return false;
     let moved = false;
+    const audits: Array<{ field: 'text' | 'note' | 'project'; fromValue: string | null; toValue: string | null }> = [];
     const sets: string[] = [];
     const params: unknown[] = [id];
     const add = (col: string, value: unknown) => {
@@ -236,9 +243,21 @@ export async function updatePursuit(
       sets.push(`${col} = $${params.length}`);
     };
 
-    if (req.text !== undefined) add('text', req.text.trim());
-    if ('note' in req) add('note', req.note?.trim() || null);
-    if ('project' in req) add('project', req.project?.trim() || null);
+    if (req.text !== undefined) {
+      const next = req.text.trim();
+      add('text', next);
+      if (next !== before.text) audits.push({ field: 'text', fromValue: before.text, toValue: next });
+    }
+    if ('note' in req) {
+      const next = req.note?.trim() || null;
+      add('note', next);
+      if (next !== before.note) audits.push({ field: 'note', fromValue: before.note, toValue: next });
+    }
+    if ('project' in req) {
+      const next = req.project?.trim() || null;
+      add('project', next);
+      if (next !== before.project) audits.push({ field: 'project', fromValue: before.project, toValue: next });
+    }
     if (req.strength !== undefined) add('importance', importanceForStrength(req.strength));
     else if (req.importance !== undefined) add('importance', req.importance);
     if ('dueAt' in req) {
@@ -262,6 +281,7 @@ export async function updatePursuit(
     }
     if ('context' in req) add('context', req.context);
     if ('commitment' in req) add('commitment', req.commitment);
+    const statusChanged = req.status !== undefined && req.status !== before.status;
     if (req.status !== undefined) {
       add('status', req.status);
       if (req.status === 'done') {
@@ -269,6 +289,7 @@ export async function updatePursuit(
         sets.push('progressed_at = now()');
       } else if (req.status !== 'archived') add('completed_at', null);
     }
+    if (moved || statusChanged) sets.push('last_activity_at = now()');
     sets.push('version = version + 1', 'updated_at = now()');
 
     params.push(userId, req.version);
@@ -278,6 +299,7 @@ export async function updatePursuit(
       params,
     );
     if (n === 0) return false;
+    for (const a of audits) await insertAudit(q, userId, id, a.field, a.fromValue, a.toValue);
     if (moved) await ackPendingForPursuit(q, id, 'rescheduled');
     if (req.deviceIds !== undefined) await replaceDevices(q, id, userId, req.deviceIds);
     if (req.status === 'done' || req.status === 'archived') {

@@ -19,12 +19,12 @@ import {
   parseInput, probeServer, saveConfig, serverNow, switchServer,
   versionOf, warmthOf, DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
   filterForView, countsOf, advanceStrip, advanceDueLabel, startAtOf,
-  type CountsResult, type DayFilter, type Device, type Followup, type FollowupAction, type FocusResult,
+  type AuditEntry, type CountsResult, type DayFilter, type Device, type Followup, type FollowupAction, type FocusResult,
   type PursuitGroup,
   type Pursuit, type PursuitStatus, type PursuitView,
   type ReminderStrength, type ServerMessage, type Settings, type StartLead, type StepEdit, type StepState,
 } from '../api';
-import { actionsFor } from '../../../shared/types';
+import { AUDIT_FIELD_LABEL, actionsFor } from '../../../shared/types';
 import {
   ALLDAY_WINDOWS_TEXT, WORKDAY_WINDOWS_TEXT, buildRecurrence, completionLabel, fieldsFor,
   ruleFields, type Freq, type RuleFields,
@@ -107,6 +107,8 @@ const state = {
   pursuits: [] as Pursuit[],
   followups: [] as Followup[],
   followupsState: 'idle' as 'idle' | 'loading' | 'ok' | 'error',
+  auditLogs: [] as AuditEntry[],
+  auditState: 'idle' as 'idle' | 'loading' | 'ok' | 'error',
   devices: [] as Device[],
   counts: null as CountsResult | null,
   selected: null as string | null,
@@ -114,6 +116,7 @@ const state = {
 };
 
 let followupsSeq = 0;
+let auditSeq = 0;
 
 let rt: Realtime | null = null;
 let linkState: 'connecting' | 'open' | 'closed' = 'closed';
@@ -755,6 +758,8 @@ async function setViewAsync(v: View, id: string) {
   state.selected = id;
   state.followups = [];
   state.followupsState = 'loading';
+  state.auditLogs = [];
+  state.auditState = 'loading';
   renderAll();
   loadFollowups(id, true);
 }
@@ -1130,6 +1135,7 @@ function renderEditor() {
         <div id="f-rule-extra" class="${locked ? 'ed-locked-block' : ''}" ${ruleFieldsShown.length === 0 ? 'hidden' : ''}>${ruleFieldsHtml(freq, rf)}</div></div>
 
       <div class="fld" id="f-timeline"><label>推进时间线</label>${timelineHtml(p)}</div>
+      <div class="fld" id="f-audit"${auditHtml() ? '' : ' hidden'}>${auditHtml()}</div>
     </div>
 
     <div class="ed-foot">
@@ -2161,7 +2167,51 @@ function paintTimeline() {
   box.innerHTML = `<label>推进时间线</label>${timelineHtml(p)}`;
 }
 
+function auditHtml(): string {
+  if (state.auditState !== 'ok' || !state.auditLogs.length) return '';
+  return `<details class="audit-box">
+    <summary>审计日志 · ${state.auditLogs.length}</summary>
+    <div class="audit-list">${state.auditLogs.map((a) => `<div class="audit-row">
+      <span class="tl-time mono">${esc(timelineStamp(a.at))}</span>
+      <span class="audit-field">${esc(AUDIT_FIELD_LABEL[a.field] ?? a.field)}</span>
+      <span class="audit-old">${a.fromValue == null || a.fromValue === '' ? '（空）' : esc(a.fromValue)}</span>
+      <span class="audit-arrow" aria-hidden="true">→</span>
+      <span class="audit-new">${a.toValue == null || a.toValue === '' ? '（空）' : esc(a.toValue)}</span>
+    </div>`).join('')}</div>
+  </details>`;
+}
+
+function paintAudit() {
+  const box = document.getElementById('f-audit');
+  if (!box) return;
+  const html = auditHtml();
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
+function loadAudit(id: string, reset = false) {
+  const seq = ++auditSeq;
+  if (state.selected !== id) return;
+  if (reset) {
+    state.auditLogs = [];
+    state.auditState = 'loading';
+    paintAudit();
+  }
+  void api.audit(id).then((r) => {
+    if (seq !== auditSeq || state.selected !== id) return;
+    state.auditLogs = r.logs;
+    state.auditState = 'ok';
+    paintAudit();
+  }).catch(() => {
+    if (seq !== auditSeq || state.selected !== id) return;
+    state.auditLogs = [];
+    state.auditState = 'error';
+    paintAudit();
+  });
+}
+
 function loadFollowups(id: string, reset = false) {
+  loadAudit(id, reset);
   const seq = ++followupsSeq;
   if (state.selected !== id) return;
   if (reset) {
@@ -2188,6 +2238,8 @@ function selectPursuit(id: string) {
   state.selected = id;
   state.followups = [];
   state.followupsState = 'loading';
+  state.auditLogs = [];
+  state.auditState = 'loading';
   renderAll();
   loadFollowups(id, true);
 }
@@ -2376,6 +2428,8 @@ async function runClone(id: string) {
     state.selected = r.pursuit.id;
     state.followups = [];
     state.followupsState = 'loading';
+    state.auditLogs = [];
+    state.auditState = 'loading';
     loadFollowups(r.pursuit.id, true);
     void refresh();
   } catch (e) {
@@ -2707,6 +2761,7 @@ async function flushEditorPatch(id: string, save: EditSave) {
     }
     if (!Object.keys(save.pending).length) {
       editorStatus(id, save, '已保存');
+      if (state.selected === id) loadAudit(id);
       void refresh();
     }
   } catch (err) {
@@ -2754,6 +2809,8 @@ function flashConflict(err: unknown, pursuitId: string) {
     state.selected = pursuitId;
     state.followups = [];
     state.followupsState = 'loading';
+    state.auditLogs = [];
+    state.auditState = 'loading';
     renderAll();
     loadFollowups(pursuitId, true);
   });
@@ -3021,6 +3078,7 @@ function onRealtime(msg: ServerMessage) {
     }
     case 'pursuit.created':
     case 'pursuit.updated':
+      if (state.selected === msg.pursuit.id) loadAudit(msg.pursuit.id);
       void refresh();
       break;
     case 'pursuit.followed':

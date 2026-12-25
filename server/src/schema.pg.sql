@@ -128,6 +128,20 @@ CREATE TABLE IF NOT EXISTS followups (
 CREATE INDEX IF NOT EXISTS ix_followups_pursuit ON followups(pursuit_id, at DESC);
 CREATE INDEX IF NOT EXISTS ix_followups_user ON followups(user_id, at DESC);
 
+-- ---------------------------------------------------------------- 审计日志
+-- 非推进性的文本修改（改名、备注/项目修改等）只进这里，不进推进时间线、不计活跃度
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id         bigserial PRIMARY KEY,
+  user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pursuit_id text NOT NULL REFERENCES pursuits(id) ON DELETE CASCADE,
+  at         timestamptz NOT NULL DEFAULT now(),
+  field      text NOT NULL,    -- text | step_text | note | project
+  from_value text,
+  to_value   text
+);
+CREATE INDEX IF NOT EXISTS ix_audit_logs_pursuit ON audit_logs(pursuit_id, at DESC);
+CREATE INDEX IF NOT EXISTS ix_audit_logs_user ON audit_logs(user_id, at DESC);
+
 -- ------------------------------------------- 打扰账本 + 投递 outbox
 CREATE TABLE IF NOT EXISTS nudges (
   id              bigserial PRIMARY KEY,

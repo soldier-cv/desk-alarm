@@ -59,6 +59,13 @@ L1–L5 用「停滞多久」当主时钟，导致用户明明写了截止时间
 
 `archiveAfterDays` 为服务端配置项（默认 30 天），按 `dueAt` 计算；超期自动 `status=archived`，并在推进时间线写 note「截止已过 N 天，自动归档」。强弱一视同仁。
 
+## 推进时间线与审计日志
+
+- **推进时间线**：`followups` 推进动作 + `dueChanges` 改期/延期记录合并展示；`later` 动作与同一时刻的改期合成一条。直接修改截止、清空截止、提前改期都进入时间线，其中向后移动才计入延期次数/时长。
+- **审计日志**：事项改名（`text`）、步骤改名（`step_text`）、项目（`project`）与备注（`note`）修改写入 `audit_logs`（本地 `auditLogs`），只在详情页折叠的「审计日志」查看；不进入推进时间线，不刷新 `lastActivityAt`/`progressedAt`，不产生 `dueChanges` 或 `followups`。
+- **活跃度规则**：推进动作、步骤状态变更/新增删除、状态变更、改期（含直接修改截止）、签到换期会刷新 `lastActivityAt`；步骤完成/完成动作更新 `progressedAt`。元数据改名与工作日历自动重排不刷新活跃度。
+- API：`GET /api/v1/pursuits/:id/audit`（本地查询 `/pursuits/:id/audit`）返回 `{ logs: AuditEntry[] }`，按时间倒序；`AuditField = text | step_text | note | project`，记录 `fromValue`/`toValue`。
+
 ## 数据表示
 
 - `nudges.level` 列保留为整数，但只使用两个值：`2 = 弱提醒通知`、`4 = 强提醒弹窗`；不再有 1/3/5。

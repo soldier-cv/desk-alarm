@@ -13,11 +13,11 @@ import {
   serverNow, staleLabel, switchServer, versionOf, warmthOf, countsOf, filterForView,
   advanceStrip, advanceDueLabel,
   DAY_FILTER_LABEL, FREQ_LABEL, FOLLOWUP_ACTION_LABEL, rowActions, groupForView,
-  type ClientPlatform, type DayFilter, type Followup, type FollowupAction,
+  type AuditEntry, type ClientPlatform, type DayFilter, type Followup, type FollowupAction,
   type Pursuit, type PursuitStatus, type ReminderStrength,
   type ServerMessage, type Settings, type StartLead, type StepEdit,
 } from '../api';
-import { actionsFor } from '../../../shared/types';
+import { AUDIT_FIELD_LABEL, actionsFor } from '../../../shared/types';
 import {
   ALLDAY_WINDOWS_TEXT, WORKDAY_WINDOWS_TEXT, buildRecurrence, completionLabel, fieldsFor,
   ruleFields, type Freq, type RuleFields,
@@ -52,6 +52,9 @@ let pursuits: Pursuit[] = [];
 let followups: Followup[] = [];
 let followupsState: 'idle' | 'loading' | 'ok' | 'error' = 'idle';
 let followupsSeq = 0;
+let auditLogs: AuditEntry[] = [];
+let auditState: 'idle' | 'loading' | 'ok' | 'error' = 'idle';
+let auditSeq = 0;
 let todayCount = 0;
 let selectedId: string | null = null;
 let proximityTimer: number | null = null;
@@ -1092,7 +1095,51 @@ function paintMobileFollowups() {
   box.innerHTML = timelineDetailHtml(p);
 }
 
+function auditMobileHtml(): string {
+  if (auditState !== 'ok' || !auditLogs.length) return '';
+  return `<details class="audit-box">
+    <summary>审计日志 · ${auditLogs.length}</summary>
+    <div class="audit-list">${auditLogs.map((a) => `<div class="audit-row">
+      <span class="tl-time mono">${esc(mbTimelineStamp(a.at))}</span>
+      <span class="audit-field">${esc(AUDIT_FIELD_LABEL[a.field] ?? a.field)}</span>
+      <span class="audit-old">${a.fromValue == null || a.fromValue === '' ? '（空）' : esc(a.fromValue)}</span>
+      <span class="audit-arrow" aria-hidden="true">→</span>
+      <span class="audit-new">${a.toValue == null || a.toValue === '' ? '（空）' : esc(a.toValue)}</span>
+    </div>`).join('')}</div>
+  </details>`;
+}
+
+function paintMobileAudit() {
+  const box = document.getElementById('d-audit');
+  if (!box) return;
+  const html = auditMobileHtml();
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
+function loadAudit(id: string, reset = false) {
+  const seq = ++auditSeq;
+  if (selectedId !== id) return;
+  if (reset) {
+    auditLogs = [];
+    auditState = 'loading';
+    paintMobileAudit();
+  }
+  void api.audit(id).then((r) => {
+    if (seq !== auditSeq || selectedId !== id) return;
+    auditLogs = r.logs;
+    auditState = 'ok';
+    paintMobileAudit();
+  }).catch(() => {
+    if (seq !== auditSeq || selectedId !== id) return;
+    auditLogs = [];
+    auditState = 'error';
+    paintMobileAudit();
+  });
+}
+
 function loadFollowups(id: string, reset = false) {
+  loadAudit(id, reset);
   const seq = ++followupsSeq;
   if (selectedId !== id) return;
   if (reset) {
@@ -1119,6 +1166,8 @@ function openDetail(id: string) {
   selectedId = id;
   followups = [];
   followupsState = 'loading';
+  auditLogs = [];
+  auditState = 'loading';
   setView('detail');
   loadFollowups(id, true);
 }
@@ -1278,6 +1327,7 @@ function renderDetail() {
         <h3>推进时间线</h3>
         <div id="d-timeline">${timelineDetailHtml(p)}</div>
       </div>
+      <div class="set-group" id="d-audit"${auditMobileHtml() ? '' : ' hidden'}>${auditMobileHtml()}</div>
 
       <div class="set-group detail-acts">
         ${actionsFor(p.status, p.recurrence).includes('checkin')
@@ -1469,6 +1519,7 @@ async function writeDetailPatch(p: Pursuit, patch: Record<string, unknown>, isLa
     remember(r.pursuit);
     if (!isLatest()) return;
     mobileSaveStatus(p.id, '已保存');
+    if (view === 'detail' && selectedId === p.id) loadAudit(p.id);
     if (view !== 'detail' || selectedId !== p.id) return;
     if ('text' in patch || 'project' in patch || 'note' in patch) return;
     renderDetail();
@@ -1943,6 +1994,7 @@ function onRealtime(msg: ServerMessage) {
     case 'pursuit.created':
     case 'pursuit.updated':
       if (!canTakeOver(msg.pursuit, serverNow())) removeMobileTakeover(msg.pursuit.id);
+      if (view === 'detail' && selectedId === msg.pursuit.id) loadAudit(msg.pursuit.id);
       void refresh();
       break;
     case 'pursuit.deleted':

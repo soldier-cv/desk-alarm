@@ -108,6 +108,14 @@ const follow = z.object({
   action: z.enum(['archive', 'done', 'later', 'smaller', 'reopen', 'checkin']),
   note: nullable,
 });
+const audit = z.object({
+  id: z.int().positive(),
+  pursuitId: id,
+  at: time,
+  field: z.enum(['text', 'step_text', 'note', 'project']),
+  fromValue: nullable,
+  toValue: nullable,
+});
 const schema = z.object({
   revision: z.int().nonnegative(),
   meta: z.object({ settings, week: z.int().nullable(), digest: z.int().nullable() }),
@@ -115,6 +123,7 @@ const schema = z.object({
   steps: z.array(step),
   followups: z.array(follow),
   nudges: z.array(z.object({ id: text, pursuitId: id, at: time, pending: z.boolean() })),
+  auditLogs: z.array(audit).default([]),
 });
 export type State = z.infer<typeof schema>;
 export type Row = State['pursuits'][number];
@@ -133,12 +142,13 @@ export function empty(): State {
     steps: [],
     followups: [],
     nudges: [],
+    auditLogs: [],
   };
 }
 export function validated(raw: unknown) {
   const s = schema.parse(raw);
   const ids = new Set(s.pursuits.map((p) => p.id));
-  for (const rows of [s.pursuits, s.steps, s.followups, s.nudges]) {
+  for (const rows of [s.pursuits, s.steps, s.followups, s.nudges, s.auditLogs]) {
     const seen = new Set<string | number>();
     for (const r of rows) {
       if (seen.has(r.id) || ('pursuitId' in r && !ids.has(r.pursuitId))) throw new Error('记录重复或缺少所属事项');
@@ -270,8 +280,20 @@ export function followUp(s: State, p: Row, b: FollowupRequest, now: number) {
   touch(p, now);
 }
 function touch(p: Row, now: number) {
-  p.updatedAt = p.lastActivityAt = now;
+  bump(p, now, true);
+}
+function bump(p: Row, now: number, activity: boolean) {
+  p.updatedAt = now;
+  if (activity) p.lastActivityAt = now;
   p.version++;
+}
+function recordAudit(
+  s: State, pursuitId: string, now: number, field: 'text' | 'step_text' | 'note' | 'project',
+  fromValue: string | null, toValue: string | null,
+) {
+  if ((fromValue ?? null) === (toValue ?? null)) return;
+  const id = s.auditLogs.reduce((max, x) => Math.max(max, x.id), 0) + 1;
+  s.auditLogs.push({ id, pursuitId, at: now, field, fromValue: fromValue ?? null, toValue: toValue ?? null });
 }
 export class Conflict extends Error {
   constructor(public current: Pursuit) {
@@ -301,7 +323,7 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
         if (nextDue !== undefined && nextDue !== p.dueAt) {
           p.dueAt = nextDue;
           acknowledge(s, p.id);
-          touch(p, now);
+          bump(p, now, false);
         }
       }
     }
@@ -322,6 +344,7 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
       s.steps = s.steps.filter((x) => x.pursuitId !== key);
       s.followups = s.followups.filter((x) => x.pursuitId !== key);
       s.nudges = s.nudges.filter((x) => x.pursuitId !== key);
+      s.auditLogs = s.auditLogs.filter((x) => x.pursuitId !== key);
     }
     return { ok: true };
   }
@@ -335,6 +358,8 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
       .filter((x) => x.pursuitId === p.id)
       .reduce((max, x) => Math.max(max, x.position), -1) + 1;
     const x = target ?? makeStep(p.id, b.text!, nextPos, now);
+    const oldText = target?.text;
+    const oldState = target?.state;
     if (!target) s.steps.push(x);
     if (b.text !== undefined) x.text = text.parse(b.text);
     if (b.state !== undefined) {
@@ -345,7 +370,10 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
       }
       x.doneAt = x.state === 'done' ? x.doneAt ?? now : null;
     }
-    touch(p, now);
+    if (target && b.text !== undefined && x.text !== oldText) {
+      recordAudit(s, p.id, now, 'step_text', oldText ?? null, x.text);
+    }
+    bump(p, now, !target || x.state !== oldState);
     return { step: x, pursuit: expand(s, p, now) };
   }
   const b = body as UpdatePursuitRequest;
@@ -356,9 +384,10 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
     for (const [k, v] of Object.entries(b as unknown as Record<string, unknown>)) {
       if (v !== undefined) patch[k] = v;
     }
+    const explicitDue = 'dueAt' in patch;
     if ('note' in patch) patch.note = typeof patch.note === 'string' ? patch.note.trim() || null : null;
     if ('project' in patch) patch.project = typeof patch.project === 'string' ? patch.project.trim() || null : null;
-    if ('dueAt' in patch) patch.dueAt = timestamp(patch.dueAt as number | string | null | undefined);
+    if (explicitDue) patch.dueAt = timestamp(patch.dueAt as number | string | null | undefined);
     else if ('recurrence' in patch && isCheckinRule(patch.recurrence as Pursuit['recurrence'])) {
       patch.dueAt = initialIntervalDue(patch.recurrence as NonNullable<Pursuit['recurrence']>, now, s.meta.settings.calendar);
     }
@@ -382,13 +411,18 @@ export function mutate(s: State, path: string, method: string, body: unknown, no
         updated.completedAt = null;
       }
     }
-    if (updated.dueAt !== p.dueAt) {
+    const dueChanged = updated.dueAt !== p.dueAt;
+    if (dueChanged && explicitDue) {
       const to = updated.dueAt;
       updated.dueAt = p.dueAt;
       changeDue(updated, to, now);
     }
+    const activity = dueChanged || updated.status !== p.status;
+    if (updated.text !== p.text) recordAudit(s, p.id, now, 'text', p.text, updated.text);
+    if ((updated.note ?? null) !== (p.note ?? null)) recordAudit(s, p.id, now, 'note', p.note ?? null, updated.note ?? null);
+    if ((updated.project ?? null) !== (p.project ?? null)) recordAudit(s, p.id, now, 'project', p.project ?? null, updated.project ?? null);
     Object.assign(p, updated);
-    touch(p, now);
+    bump(p, now, activity);
   } else throw new Error('本地模式不支持此操作');
   return { pursuit: expand(s, p, now) };
 }
@@ -397,6 +431,12 @@ export function query(s: State, path: string, now: number) {
     return { settings: { ...s.meta.settings, calendar: normalizeWorkCalendar(s.meta.settings.calendar) } };
   }
   if (path === '/devices') return { devices: [] };
+  if (path.endsWith('/audit'))
+    return {
+      logs: s.auditLogs
+        .filter((x) => x.pursuitId === path.split('/')[2])
+        .sort((a, b) => b.at - a.at || b.id - a.id),
+    };
   if (path.endsWith('/followups'))
     return {
       followups: s.followups.filter((x) => x.pursuitId === path.split('/')[2]).sort((a, b) => b.id - a.id),

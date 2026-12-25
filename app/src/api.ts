@@ -2,7 +2,7 @@ import { isLocal, localRequest } from './local/runtime';
 import { Conflict } from './local/model';
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AddStepRequest, AgentScope, AgentToken, CalendarDayOverride, CheckinState, CreatePursuitRequest,
+  AddStepRequest, AgentScope, AgentToken, AuditEntry, CalendarDayOverride, CheckinState, CreatePursuitRequest,
   DayFilter, Device, Followup, FollowupAction, FollowupRequest, FocusResult, HolidayDataset,
   Importance, LoginResponse, MyStats, Overview, Pursuit, PursuitStatus, RecurrenceRule,
   Role, ServerMessage, Settings, Step, StepEdit, StepState, TimeWindow, UpdatePursuitRequest,
@@ -14,7 +14,7 @@ import { checkinCountToday, DEFAULT_INTERVAL_MIN, DEFAULT_INTERVAL_WINDOWS } fro
 import { applyPeriod } from './time-period';
 
 export type {
-  AddStepRequest, AgentScope, AgentToken, CalendarDayOverride, CheckinState, ClientMessage,
+  AddStepRequest, AgentScope, AgentToken, AuditEntry, AuditField, CalendarDayOverride, CheckinState, ClientMessage,
   Commitment, CreatePursuitRequest, DayFilter, Device, EntryKind, Followup, FollowupAction,
   FollowupPrompt, FollowupRequest, FocusItem, FocusResult, HolidayDataset, Importance, LoginResponse,
   MyStats, Nudge, NudgeChannel, NudgeLevel, Overview, Platform, Pursuit, PursuitContext,
@@ -452,6 +452,8 @@ export const api = {
   deletePursuit: (id: string) => req<{ ok: boolean }>(`/pursuits/${id}`, { method: 'DELETE' }),
 
   followups: (id: string) => req<{ followups: Followup[] }>(`/pursuits/${id}/followups`),
+
+  audit: (id: string) => req<{ logs: AuditEntry[] }>(`/pursuits/${id}/audit`),
 
   settings: () => req<{ settings: Settings }>('/settings'),
 

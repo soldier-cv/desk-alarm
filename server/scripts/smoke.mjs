@@ -368,6 +368,29 @@ try {
   ok('直接改期留痕，冲突和相同时间不重复记账', staleMove.status === 409 && after.originalDue === firstDue &&
     after.dueChanges.length === 2 && after.dueChanges[1].from === firstDue && after.dueChanges[1].to === firstDue + 60000);
 
+  const beforeRename = await api(`/pursuits/${cloneId}`, { token: ta });
+  const renamedText = beforeRename.json.pursuit.text + '（改名）';
+  const renamed = await api(`/pursuits/${cloneId}`, { method: 'PATCH', token: ta, body: {
+    version: after.version, text: renamedText,
+  } });
+  ok('改名不刷新 lastActivityAt', renamed.status === 200 &&
+    renamed.json.pursuit?.lastActivityAt === beforeRename.json.pursuit.lastActivityAt);
+  ok('改名不产生改期记录', renamed.json.pursuit?.dueChanges?.length === after.dueChanges.length);
+  const audit = await api(`/pursuits/${cloneId}/audit`, { token: ta });
+  ok('改名写入审计日志', audit.status === 200 &&
+    audit.json.logs?.some((l) => l.field === 'text' && l.fromValue === beforeRename.json.pursuit.text && l.toValue === renamedText),
+    JSON.stringify(audit.json));
+  const cloneStep = renamed.json.pursuit.steps[0];
+  await sleep(5);
+  const renamedStep = await api(`/steps/${cloneStep.id}`, { method: 'PATCH', token: ta, body: { text: '改名的步骤' } });
+  ok('步骤改名不刷新 lastActivityAt', renamedStep.status === 200 &&
+    renamedStep.json.pursuit?.lastActivityAt === beforeRename.json.pursuit.lastActivityAt);
+  const auditStep = await api(`/pursuits/${cloneId}/audit`, { token: ta });
+  ok('步骤改名写入审计日志', auditStep.json.logs?.some((l) =>
+    l.field === 'step_text' && l.fromValue === cloneStep.text && l.toValue === '改名的步骤'));
+  const auditMissing = await api('/pursuits/p_missing/audit', { token: ta });
+  ok('审计日志对不存在的推进项 404', auditMissing.status === 404, `status=${auditMissing.status}`);
+
   const followups = await db();
   const fuRows = await followups.query('SELECT action FROM followups WHERE pursuit_id = $1 ORDER BY at', [projId]);
   ok('跟进历史落库（含撤回与归档，非法动作不落库）', fuRows.rowCount === 6, `${fuRows.rowCount} 条`);

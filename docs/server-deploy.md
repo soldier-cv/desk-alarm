@@ -4,7 +4,7 @@
 
 ## 数据库与 Schema 隔离
 
-DeskAlarm 服务端启动时会自动在目标 `PGSCHEMA`（默认 `desk_alarm`）下幂等创建 11 张表（`users` / `devices` / `sessions` / `agent_tokens` / `pursuits` / `steps` / `followups` / `nudges` / `pursuit_devices` / `idempotency` / `settings`），可反复启动。
+DeskAlarm 服务端启动时会自动在目标 `PGSCHEMA`（默认 `desk_alarm`）下幂等创建 12 张表（`users` / `devices` / `sessions` / `agent_tokens` / `pursuits` / `steps` / `followups` / `audit_logs` / `nudges` / `pursuit_devices` / `idempotency` / `settings`），可反复启动。`audit_logs` 只记录改名/备注/项目/步骤文字等非推进修改，不进入推进时间线。
 
 - **多应用共用库隔离**：若与其它项目共用同一个 PostgreSQL 数据库，通过独立 `desk_alarm` schema 与 `search_path` 隔离，`public` schema 保持零表。换机器或重建库时，使用目标库 owner 执行：
 

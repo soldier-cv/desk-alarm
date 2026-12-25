@@ -17,6 +17,7 @@ import {
 } from '../repo/pursuits.js';
 import { addStep, deleteStep, updateStep } from '../repo/steps.js';
 import { listFollowups } from '../repo/followups.js';
+import { listAudit } from '../repo/audit.js';
 import { getSettings, saveSettings } from '../repo/settings.js';
 
 const KINDS = ['text', 'link', 'path', 'image', 'audio'] as const;
@@ -219,6 +220,15 @@ export async function pursuitRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: '推进项不存在' });
     }
     return { followups: await listFollowups(id, userId) };
+  });
+
+  app.get('/pursuits/:id/audit', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const userId = uid(req);
+    if (!await getPursuit(id, userId)) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: '推进项不存在' });
+    }
+    return { logs: await listAudit(id, userId) };
   });
 
   app.post('/pursuits/:id/followup', async (req, reply) => {

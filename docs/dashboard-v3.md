@@ -50,6 +50,7 @@
 ## 数据与实现
 
 - 聚合逻辑在 `app/src/dashboard.ts` 的 `buildDashboard(items, now, range?)`，纯函数，桌面端和 Android 共用；范围由 `dashboardRange(scope, now, monthOffset)` 生成；单元测试见 `app/src/dashboard.test.ts`。
+- 看板只统计改期（`dueChanges`）与推进动作（`followups`）；改名/备注/项目/步骤文字修改写入审计日志，不计入延期、准时率、推进时间线或活跃度。数据闭环由 `app/src/local/local.test.ts` 与 `server/scripts/smoke.mjs` 覆盖。
 - 工作日历辅助来自 `shared/calendar.ts` 的 `resolveCalendarDay` 与 `nextWorkdayAt`；桌面/Android 均读取 `loadConfig().settings.calendar`。
 - 看板直接使用客户端已有的 `allPursuits` 数据，不新增服务端接口或字段。
 - 桌面端渲染在 `app/src/ui/main.ts` 的 `renderStatsView`，移动端在 `app/src/ui/mobile.ts` 的 `renderMobileStats`；动作复用现有跟进按钮：`data-follow`、`data-next`、`data-review`、`data-move-workday`。

@@ -28,6 +28,12 @@ describe('本地 JSON 备份', () => {
     const state = fixture();
     expect(decodeBackup(JSON.stringify({ format: 'deskalarm.local.v1', state })).state).toEqual({ ...state, revision: 0 });
   });
+  it('旧备份没有审计日志时补为空数组', () => {
+    const state = fixture();
+    delete (state as { auditLogs?: unknown }).auditLogs;
+    const read = decodeBackup(JSON.stringify({ format: 'deskalarm.local', version: 1, exportedAt: new Date().toISOString(), state }));
+    expect(read.state.auditLogs).toEqual([]);
+  });
   it('拒绝未知协议、损坏文件和缺失所属事项的步骤', () => {
     const file = JSON.parse(encodeBackup(fixture()));
     expect(() => decodeBackup('{')).toThrow('JSON');

@@ -1,4 +1,5 @@
 import { ackPendingForPursuit } from './nudges.js';
+import { insertAudit } from './audit.js';
 import type { Step, StepEdit, StepState } from '../../../shared/types.js';
 import { rows, toMs, tx, type Tx } from '../db.js';
 
@@ -24,13 +25,17 @@ export function mapStep(r: StepRow): Step {
   };
 }
 
-async function bumpPursuit(q: Tx, pursuitId: string, userId: string, progressed = false): Promise<void> {
+async function bumpPursuit(
+  q: Tx, pursuitId: string, userId: string, opts: { activity: boolean; progressed?: boolean },
+): Promise<void> {
+  const progressed = opts.progressed === true;
   await q.run(
     `UPDATE pursuits
-        SET version = version + 1, updated_at = now(), last_activity_at = now(),
-            progressed_at = CASE WHEN $3 THEN now() ELSE progressed_at END
+        SET version = version + 1, updated_at = now(),
+            last_activity_at = CASE WHEN $3 THEN now() ELSE last_activity_at END,
+            progressed_at = CASE WHEN $4 THEN now() ELSE progressed_at END
       WHERE id = $1 AND user_id = $2`,
-    [pursuitId, userId, progressed],
+    [pursuitId, userId, opts.activity, progressed],
   );
   if (progressed) await ackPendingForPursuit(q, pursuitId, 'step');
 }
@@ -57,7 +62,7 @@ export async function addStep(pursuitId: string, userId: string, text: string): 
        VALUES ($1,$2,$3,$4) RETURNING *`,
       [pursuitId, userId, text.trim(), pos ?? 0],
     );
-    await bumpPursuit(q, pursuitId, userId);
+    await bumpPursuit(q, pursuitId, userId, { activity: true });
     return inserted;
   });
   if (!r) throw new Error('INSERT_FAILED');
@@ -74,6 +79,8 @@ export async function updateStep(
     if (!cur) return null;
     const text = patch.text === undefined ? cur.text : patch.text.trim();
     const state = patch.state ?? cur.state;
+    const textChanged = text !== cur.text;
+    const stateChanged = state !== cur.state;
     const doneAt = state === 'done'
       ? (cur.done_at ?? new Date())
       : null;
@@ -82,7 +89,13 @@ export async function updateStep(
         WHERE id = $1 AND user_id = $5 RETURNING *`,
       [stepId, text, state, doneAt, userId],
     );
-    if (updated) await bumpPursuit(q, cur.pursuit_id, userId, state === 'done' && cur.state !== 'done');
+    if (updated) {
+      if (textChanged) await insertAudit(q, userId, cur.pursuit_id, 'step_text', cur.text, text);
+      await bumpPursuit(q, cur.pursuit_id, userId, {
+        activity: stateChanged,
+        progressed: stateChanged && state === 'done',
+      });
+    }
     return updated;
   });
   return r ? mapStep(r) : null;
@@ -95,7 +108,7 @@ export async function deleteStep(stepId: string, userId: string): Promise<boolea
     );
     if (!cur) return false;
     const n = await q.run('DELETE FROM steps WHERE id = $1 AND user_id = $2', [stepId, userId]);
-    if (n > 0) await bumpPursuit(q, cur.pursuit_id, userId);
+    if (n > 0) await bumpPursuit(q, cur.pursuit_id, userId, { activity: true });
     return n > 0;
   });
 }

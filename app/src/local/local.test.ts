@@ -238,6 +238,51 @@ describe('本地延期复盘', () => {
     followUp(s, p, { version: p.version, action: 'done' }, now + min);
     expect(weekly([current()], now + min)).toMatchObject({ rate: '0%', late: 1, postponed: 1, repeated: [] });
   });
+  it('改名与步骤改字只写审计日志，不刷新活跃度、不进入延期历史', () => {
+    const { s, p } = setup();
+    const baseActivity = p.lastActivityAt;
+    const baseProgressed = p.progressedAt;
+    const oldText = p.text;
+    mutate(s, '/pursuits/' + p.id, 'PATCH', {
+      version: p.version, text: '改名后的项目', project: '新项目', note: '补充备注',
+    }, now + 5000);
+    expect(p.lastActivityAt).toBe(baseActivity);
+    expect(p.progressedAt).toBe(baseProgressed);
+    expect(p.dueChanges ?? []).toHaveLength(0);
+    expect(s.followups.filter((f) => f.pursuitId === p.id)).toHaveLength(0);
+    const auditLogs = () => (query(s, '/pursuits/' + p.id + '/audit', now + 5000) as {
+      logs: Array<{ field: string; fromValue: string | null; toValue: string | null }>;
+    }).logs;
+    const logs = auditLogs();
+    expect(logs.find((l) => l.field === 'text')).toMatchObject({ fromValue: oldText, toValue: '改名后的项目' });
+    expect(logs.find((l) => l.field === 'project')).toMatchObject({ fromValue: null, toValue: '新项目' });
+    expect(logs.find((l) => l.field === 'note')).toMatchObject({ fromValue: null, toValue: '补充备注' });
+
+    const st = s.steps[0];
+    const oldStepText = st.text;
+    const stepActivity = p.lastActivityAt;
+    mutate(s, '/steps/' + st.id, 'PATCH', { text: '改过的步骤名' }, now + 6000);
+    expect(p.lastActivityAt).toBe(stepActivity);
+    expect(p.progressedAt).toBe(baseProgressed);
+    const stepLog = auditLogs().find((l) => l.field === 'step_text');
+    expect(stepLog).toMatchObject({ fromValue: oldStepText, toValue: '改过的步骤名' });
+
+    mutate(s, '/steps/' + st.id, 'PATCH', { state: 'done' }, now + 7000);
+    expect(p.lastActivityAt).toBe(now + 7000);
+    expect(p.progressedAt).toBe(now + 7000);
+  });
+
+  it('直接改期刷新活跃并计入延期，提前不改原计划', () => {
+    const { s, p } = setup();
+    const path = '/pursuits/' + p.id;
+    mutate(s, path, 'PATCH', { version: p.version, dueAt: now + 2 * min }, now + 1000);
+    expect(p.lastActivityAt).toBe(now + 1000);
+    expect(p.dueChanges).toHaveLength(1);
+    expect(delays(expand(s, p, now + 1000))).toMatchObject({ count: 1, duration: 2 * min });
+    mutate(s, path, 'PATCH', { version: p.version, dueAt: now + min }, now + 2000);
+    expect(delays(expand(s, p, now + 2000))).toEqual({ count: 1, duration: 2 * min, stalled: true });
+  });
+
   it('重复换期不累计延期，结束系列不按下期截止计算准时率', () => {
     const { s, p } = setup();
     p.recurrence = { freq: 'daily' };

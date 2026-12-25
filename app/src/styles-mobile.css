@@ -859,3 +859,18 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
 .mb-mmeta { margin-top: 7px; text-align: center; font-size: 10.5px; line-height: 1.5; color: var(--md-on-surface-muted); }
 .mb-mcell.adj { background: transparent; border-color: transparent; pointer-events: none; }
 .mb-mcell.adj .mb-mcell-head .mono { color: var(--md-on-surface-muted); opacity: .45; font-weight: 400; }
+.audit-box { margin: 0; }
+.audit-box summary { list-style: none; cursor: pointer; padding: 4px 0; font-size: 12px; color: var(--md-on-surface-muted); }
+.audit-box summary::-webkit-details-marker { display: none; }
+.audit-box summary::before { content: "▸ "; }
+.audit-box[open] summary::before { content: "▾ "; }
+.audit-list { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.audit-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 8px;
+  border-radius: var(--shape-xs); background: var(--md-surface-container);
+  font-size: 11px; color: var(--md-on-surface-variant);
+}
+.audit-field { font-weight: 600; color: var(--md-on-surface); }
+.audit-old { color: var(--md-on-surface-muted); text-decoration: line-through; text-decoration-color: var(--strike); overflow-wrap: anywhere; }
+.audit-arrow { color: var(--md-on-surface-muted); }
+.audit-new { color: var(--md-on-surface); overflow-wrap: anywhere; }

@@ -236,6 +236,25 @@ export interface Step {
   createdAt: number;
 }
 
+export type AuditField = 'text' | 'step_text' | 'note' | 'project';
+
+export const AUDIT_FIELD_LABEL: Record<AuditField, string> = {
+  text: '名称',
+  step_text: '步骤文字',
+  note: '备注',
+  project: '项目',
+};
+
+/** 非推进性的文本修改（改名等）进入审计日志，不计入推进时间线或活跃度 */
+export interface AuditEntry {
+  id: number;
+  pursuitId: string;
+  at: number;
+  field: AuditField;
+  fromValue: string | null;
+  toValue: string | null;
+}
+
 export interface Followup {
   id: number;
   pursuitId: string;
