@@ -341,7 +341,7 @@ jobs:
             SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
           fi
           yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-          "$SDKMGR" "platform-tools" "build-tools;36.0.0" "ndk;26.1.10909125" "platforms;android-36"
+          "$SDKMGR" "platform-tools" "build-tools;36.0.0" "ndk;26.1.10909125" "platforms;android-36" "platforms;android-37.0"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "NDK_HOME=$SDK/ndk/26.1.10909125" >> "$GITHUB_ENV"
 

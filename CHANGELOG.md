@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 - 统一改期与延期口径：直接修改截止时间（服务端/本地）写入 `dueChanges`、向后移动计入延期并刷新活跃度；本地重复规则自动换期不再误记改期历史，工作日历自动重排不刷新活跃度；服务端状态变更同步刷新活跃度；步骤文字修改不刷新活跃度，步骤状态变更/完成才刷新。
 - 桌面与 Android 详情页打开后，跟进动作完成、跨端广播 `pursuit.followed` 或重新连接后会重新拉取「跟进历史」，不再停在打开时的旧列表；读取失败会显示加载失败，不再把接口异常误显示为「还没有跟进记录」。
 - 列表活跃标签改为「刚刚更新 / N 分钟前更新」，只有创建或步骤变化、尚未产生跟进记录时不再与「跟进历史」矛盾。
+- Android 构建：OkHttp 5.5.1 要求 `compileSdk` ≥ 37，应用 `compileSdk` 升至 37 并在 CI 补装 `platforms;android-37.0`（Tauri 各模块仍用 36，`targetSdk` 保持 36）；修复 v2.9.0 的 Android 打包与 `latest.json` 发布失败。
 
 ## [v2.8.3] - 2026-12-25
 

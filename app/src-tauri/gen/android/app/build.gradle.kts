@@ -35,8 +35,8 @@ android {
             }
         }
     }
-    // 36 是当前 sdkmanager 能装到的最高 platform；Tauri 生成的 37 在仓库里找不到包
-    compileSdk = 36
+    // OkHttp 5 要求 compileSdk ≥ 37；运行行为仍由 targetSdk 36 决定
+    compileSdk = 37
     namespace = "io.github.soldier_cv.deskalarm"
     defaultConfig {
         // 用户自填的服务端地址是 http:// 局域网地址；release 默认禁明文会让安卓端全部连不上

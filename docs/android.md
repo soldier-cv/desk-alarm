@@ -73,8 +73,10 @@ CI 验签与上传通过 `scripts/select-android-apk.sh` 选定唯一 `universal
 
 ```powershell
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
-& "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" "platform-tools" "build-tools;36.0.0" "ndk;26.1.10909125" "platforms;android-36"
+& "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" "platform-tools" "build-tools;36.0.0" "ndk;26.1.10909125" "platforms;android-36" "platforms;android-37.0"
 ```
+
+OkHttp 5 要求应用 `compileSdk` 37，Tauri 各模块仍是 36，所以 `android-36` 与 `android-37.0` 两个 platform 都要装；`targetSdk` 保持 36。
 
 ### 2. 设环境变量
 
