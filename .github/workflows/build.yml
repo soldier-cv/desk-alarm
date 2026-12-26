@@ -536,9 +536,9 @@ jobs:
           V="${TAG#v}"
           GH_REL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
 
-          # 签名内容从 GitHub Release 附件里读
+          # 签名内容从 GitHub Release 附件里读；草稿也走 gh 下载，避免公开 URL 404
           sig() {
-            curl -fsSL --connect-timeout 30 --max-time 60 "${GH_REL}/$1" | tr -d '\r\n'
+            gh release download "$TAG" --pattern "$1" --output - | tr -d '\r\n'
           }
 
           WIN_SIG="$(sig "desk-alarm_${V}_x64-setup.exe.sig")"
@@ -610,3 +610,6 @@ jobs:
             echo "::warning::latest.json 上传第 ${attempt} 次失败，${attempt}0s 后重试"
             sleep $((attempt * 10))
           done
+
+          # 删过 tag 的 Release 会退成草稿；等清单传完再统一公开
+          gh release edit "$TAG" --draft=false --latest
