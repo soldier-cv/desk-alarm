@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [v2.10.0] - 2026-12-28
+
 ### Changed
 - 桌面与 Android 条目色彩随延期程度渐重（`d-1`..`d-7` / `delay-1`..`delay-7`）：取延期次数（1–7 次，7 次最重）与累计延期天数（0–49 天，49 天最重）中较重者渲染 7 级静态色阶底色、描边与标签字重；深色档同步提亮辅助文字保证双主题对比度达标；已完成/归档条目不叠加延期底色。直接修改截止时间往后移仍统一记入 `dueChanges` 并计为延期（同时修复 `changedPlan` 对旧数据 `originalDue` 缺失 `undefined` 的判定）。
 

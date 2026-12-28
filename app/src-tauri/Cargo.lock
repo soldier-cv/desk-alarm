@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "deskalarm"
-version = "2.9.0"
+version = "2.10.0"
 dependencies = [
  "log",
  "reqwest 0.12.28",
