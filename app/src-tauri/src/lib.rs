@@ -35,11 +35,7 @@ pub fn run() {
     let builder = builder
         // 再点一次 exe 时只唤出已有窗口，避免多开导致任务栏/托盘一堆图标
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            windows::show(app, "main");
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -92,45 +88,17 @@ pub fn run() {
 
                 // 开机自启来的：别弹主窗口，用户点托盘图标再开
                 if !started_minimized() {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.show();
-                    }
+                    windows::show(&handle, "main");
                 }
 
-                // 桌面有三个窗口；移动端只有一个 main，这些 label 不存在时会跳过
-                for label in ["main", "takeover", "capture"] {
-                    let Some(win) = app.get_webview_window(label) else {
-                        continue;
-                    };
-                    let h = handle.clone();
-                    let target = win.clone();
-                    win.on_window_event(move |event| {
-                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                            if windows::block_takeover_close(&h, label) {
-                                api.prevent_close();
-                                return;
-                            }
-                            if label == "capture" {
-                                api.prevent_close();
-                                windows::hide_capture(&h);
-                                return;
-                            }
-                            if label == "main" {
-                                // 另两个窗口只是隐藏还活着，光关 main 不会触发进程退出
-                                if commands::close_behavior(&h) == "quit" {
-                                    h.exit(0);
-                                    return;
-                                }
-                            }
-                            api.prevent_close();
-                            let _ = target.hide();
-                        }
-                    });
+                // 副窗改为按需创建，启动时只给主窗挂关闭守卫
+                if let Some(win) = app.get_webview_window("main") {
+                    windows::attach_close_guard(&handle, &win, "main");
                 }
 
                 let h2 = handle.clone();
                 handle.listen(tray::EV_TRAY_CAPTURE, move |_| {
-                    windows::show_capture(&h2);
+                    windows::show_capture_async(&h2);
                 });
             }
 
@@ -148,6 +116,7 @@ pub fn run() {
             commands::hide_takeover,
             commands::show_capture,
             commands::hide_capture,
+            commands::is_main_visible,
             commands::ping,
             commands::machine_id,
             commands::platform,

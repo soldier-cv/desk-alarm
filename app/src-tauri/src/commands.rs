@@ -107,26 +107,31 @@ pub fn toggle_main(app: AppHandle) {
     windows::toggle_main(&app);
 }
 
-/// 亮出强提醒接管窗口。payload 直接透传给前端
+/// 亮出强提醒接管窗口。异步执行避免在 Windows 主线程同步建 WebView2 导致死锁。
 #[tauri::command]
-pub fn show_takeover(app: AppHandle, payload: Value) -> Result<(), String> {
+pub async fn show_takeover(app: AppHandle, payload: Value) -> Result<(), String> {
     windows::show_takeover(&app, payload)
 }
 
 /// 前端处理完之后调用，解锁并收起接管窗口
 #[tauri::command]
-pub fn hide_takeover(app: AppHandle) {
+pub async fn hide_takeover(app: AppHandle) {
     windows::hide_takeover(&app);
 }
 
 #[tauri::command]
-pub fn show_capture(app: AppHandle) {
+pub async fn show_capture(app: AppHandle) {
     windows::show_capture(&app);
 }
 
 #[tauri::command]
-pub fn hide_capture(app: AppHandle) {
-    windows::hide_capture(&app);
+pub async fn hide_capture(app: AppHandle, destroy: Option<bool>) {
+    windows::hide_capture(&app, destroy.unwrap_or(true));
+}
+
+#[tauri::command]
+pub fn is_main_visible(app: AppHandle) -> bool {
+    windows::is_main_visible(&app)
 }
 
 /// 打开链接。用户在提醒或关于页点链接时用，走系统默认浏览器；Android 也走系统 Intent。
@@ -188,7 +193,7 @@ pub fn register_capture_hotkey(app: &AppHandle, accelerator: &str) -> Result<(),
             if event.state() == ShortcutState::Pressed {
                 use tauri::Emitter;
                 let _ = app.emit("hotkey:capture", ());
-                crate::windows::show_capture(app);
+                crate::windows::show_capture_async(app);
             }
         })
         .map_err(|e| e.to_string())

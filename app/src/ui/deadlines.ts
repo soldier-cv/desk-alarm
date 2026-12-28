@@ -1,5 +1,5 @@
 import { dueLabel, serverNow, staleLabel, type Pursuit } from '../api';
-import { delays } from '../local/delays';
+import { delayLevel, delays } from '../local/delays';
 import { ICO } from '../icons';
 import { openDateTimePicker, openSnoozeDialog } from '../widgets';
 
@@ -25,7 +25,13 @@ export function delayTag(p: Pursuit) {
   const min = Math.ceil(duration / 60000);
   const total = [Math.floor(min / 1440) + '天', Math.floor(min % 1440 / 60) + '小时', min % 60 + '分钟']
     .filter(v => !v.startsWith('0')).join('');
-  return `<span class="tag delay-${Math.min(count, 4)}">延期 ${count} 次 · 累计 ${total}</span>`;
+  return `<span class="tag delay-${delayLevel(p)}">延期 ${count} 次 · 累计 ${total}</span>`;
+}
+
+export function delayClass(p: Pursuit): string {
+  if (p.status !== 'active') return '';
+  const lv = delayLevel(p);
+  return lv ? ` d-${lv}` : '';
 }
 
 export function stepButton(p: Pursuit) {

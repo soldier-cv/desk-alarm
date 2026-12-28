@@ -30,8 +30,18 @@ function readPalette(selector) {
   if (!block) { console.error(`找不到色板 ${selector}`); process.exit(1); }
   const token = {};
   for (const m of block.matchAll(/--([\w-]+):\s*(#[0-9A-Fa-f]{3,8})/g)) token[m[1]] = m[2];
+  for (const m of block.matchAll(/--([\w-]+):\s*rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([.\d]+)\s*\)/g)) {
+    token[m[1]] = [Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])];
+  }
   return token;
 }
+
+const blendHex = (rgba, baseHex) => {
+  const [r, g, b, a] = rgba;
+  const base = hex(baseHex);
+  const out = [r, g, b].map((v, i) => Math.round(v * a + base[i] * (1 - a)).toString(16).padStart(2, '0'));
+  return '#' + out.join('');
+};
 
 const palettes = [
   ['暗色（默认）', readPalette(':root')],
@@ -90,6 +100,12 @@ for (const [name, t] of palettes) {
   text('on-error-container', t['md-on-error-container'], 4.5, t['md-error-container']);
   text('警示条文字 on warn-bg', t['warn-on'], 4.5, t['warn-bg']);
   text('主文字 on container-highest', t['md-on-surface'], 4.5, HIGHEST);
+
+  const d7Bg = blendHex(t['delay-bg-7'], name.includes('暗色') ? LOW : BG);
+  console.log('  延期最重档 (d-7)');
+  text('主文字 on delay-bg-7', t['md-on-surface'], 4.5, d7Bg);
+  text('次要文字 on delay-bg-7', t['delay-ink-muted'], 4.5, d7Bg);
+  text('延期标签 on delay-bg-7', t['delay-ink-tag'], 4.5, d7Bg);
 
   console.log('  UI 控件边界');
   ui('控件边框 outline on surface', t['md-outline'], BG, 3);

@@ -1,4 +1,4 @@
-import { askDelay, delayTag, entryTime, stepButton } from './deadlines';
+import { askDelay, delayClass, delayTag, entryTime, stepButton } from './deadlines';
 import { buildTimeline, type TimelineEntry } from '../timeline';
 import { dayKeyOf, nextWorkdayAt, resolveCalendarDay } from '../../../shared/calendar';
 import { addLocalDays, buildDashboard, dashboardRange, formatDuration, type DashboardData, type DashboardDay, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
@@ -390,7 +390,7 @@ function entryHtml(p: Pursuit, advance?: string): string {
   const quick = actions.includes('checkin') ? 'checkin' : actions.includes('done') && !p.recurrence ? 'done' : null;
   const label = ci?.btnLabel ?? '完成';
 
-  return `<article class="entry u-${u} ${p.status}">
+  return `<article class="entry u-${u}${delayClass(p)} ${p.status}">
     <div class="entry-row">
       <button type="button" class="entry-main" data-open="${id}">
         <span class="txt">${esc(p.text)}</span>

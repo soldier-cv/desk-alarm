@@ -181,7 +181,7 @@ document.addEventListener('keydown', async (ev) => {
     if (savedTimer !== null) clearTimeout(savedTimer);
     saved.classList.remove('on');
     saved.hidden = true;
-    await invoke('hide_capture');
+    await invoke('hide_capture', { destroy: !pending });
     return;
   }
   if (ev.key !== 'Enter' || ev.repeat) return;
@@ -197,9 +197,14 @@ listen('capture:focus', () => {
   input.select();
 });
 
+let hadFocus = false;
 getCurrentWindow().onFocusChanged(({ payload }) => {
-  if (payload) syncOwner();
-  else void invoke('hide_capture');
+  if (payload) {
+    hadFocus = true;
+    syncOwner();
+  } else if (hadFocus) {
+    void invoke('hide_capture', { destroy: !pending && !input.value.trim() });
+  }
 });
 
 renderParse('');

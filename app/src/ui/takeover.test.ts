@@ -33,11 +33,16 @@ describe('桌面强提醒事件', () => {
     vi.resetModules();
     vi.useFakeTimers();
     vi.stubGlobal('window', { addEventListener: vi.fn(), setInterval: vi.fn() });
-    const el = { querySelector: () => null, classList: { add: vi.fn(), remove: vi.fn() }, setAttribute: vi.fn() };
-    const actions = { ...el };
+    const makeEl = () => ({ innerHTML: '', querySelector: () => null, classList: { add: vi.fn(), remove: vi.fn() }, setAttribute: vi.fn() });
+    const el = makeEl();
+    const actions = makeEl();
+    const track = makeEl();
     vi.stubGlobal('document', {
       body: {}, documentElement: {},
-      querySelector: (selector: string) => selector === '#tk-acts' ? actions : selector.startsWith('#tk') ? el : null,
+      querySelector: (selector: string) =>
+        selector === '#tk-acts' ? actions
+          : selector === '#tk-warn-track' ? track
+            : selector.startsWith('#tk') ? el : null,
       addEventListener: (name: string, fn: (event: unknown) => void) => listeners.set(name, fn),
     });
     await import('./takeover');
@@ -129,5 +134,20 @@ describe('桌面强提醒事件', () => {
     show('A', 2);
     onPick(Date.now() + 60_000);
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('隐藏接管窗口时清理警示条、抖动状态与计时器', () => {
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+    const track = document.querySelector('#tk-warn-track')!;
+    const root = document.querySelector('#tk')!;
+    expect(track.innerHTML).toContain('tk-warn-run');
+    listeners.get('takeover:close-blocked')!({});
+    expect(root.classList.add).toHaveBeenCalledWith('shake');
+    listeners.get('takeover:hidden')!({});
+    expect(track.innerHTML).toBe('');
+    expect(root.classList.remove).toHaveBeenCalledWith('shake');
+    expect(root.classList.remove).toHaveBeenCalledWith('entering');
+    expect(clearSpy).toHaveBeenCalled();
+    clearSpy.mockRestore();
   });
 });

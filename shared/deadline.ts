@@ -5,7 +5,7 @@ export type PlanHistory = Pick<Pursuit, 'originalDue' | 'dueChanges' | 'cycleSta
 export function changedPlan(plan: PlanHistory, from: number | null, to: number | null, at: number, reason?: string): PlanHistory {
   const { originalDue, cycleStart, dueChanges = [] } = plan;
   return {
-    originalDue: originalDue === null ? to : originalDue,
+    originalDue: originalDue == null ? to : originalDue,
     cycleStart,
     dueChanges: from === to ? dueChanges : [...dueChanges, { at, from, to, reason }],
   };

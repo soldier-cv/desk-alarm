@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Changed
+- 桌面与 Android 条目色彩随延期程度渐重（`d-1`..`d-7` / `delay-1`..`delay-7`）：取延期次数（1–7 次，7 次最重）与累计延期天数（0–49 天，49 天最重）中较重者渲染 7 级静态色阶底色、描边与标签字重；深色档同步提亮辅助文字保证双主题对比度达标；已完成/归档条目不叠加延期底色。直接修改截止时间往后移仍统一记入 `dueChanges` 并计为延期（同时修复 `changedPlan` 对旧数据 `originalDue` 缺失 `undefined` 的判定）。
+
+### Fixed
+- 桌面端降低后台与空闲资源占用：
+  - 接管窗（`takeover`）与快速记（`capture`）改为按需创建并在关闭/隐藏后释放，启动及驻留托盘时仅保留主窗 WebView2 进程；快速记尚有未提交草稿或等待回执时仅隐藏以保留现场，清空或保存后失焦即销毁。
+  - 接管窗不在模块加载阶段挂载跑马灯警示条，在 `takeover:hidden` / `takeover:dismiss` 时清空警示条、移除 `.shake`/`.entering` 并清理 `tickTimer` 与静音收起定时器，避免隐藏后 GPU 进程持续合成动画。
+  - 主窗口最小化或隐藏到托盘时（监听 `visibilitychange` 与 Rust 派发的 `main:visibility`）暂停 CSS 动画与过渡，并跳过「运行状态」5s 轮询、未注册设备 10s 轮询及 20s 紧急度刷新，恢复可见时立即补刷。
+
 ## [v2.9.0] - 2026-12-26
 
 ### Changed

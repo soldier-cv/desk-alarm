@@ -72,6 +72,24 @@
   --u-bar-due: #FF6333;
   --u-bar-over: #FF6333;
 
+  /* 延期七级梯度：静态 RGBA（兼容旧 Android WebView），7 次或累计 49 天达最重 */
+  --delay-bg-1: rgba(184, 55, 40, .07);
+  --delay-bg-2: rgba(184, 55, 40, .13);
+  --delay-bg-3: rgba(184, 55, 40, .19);
+  --delay-bg-4: rgba(184, 55, 40, .26);
+  --delay-bg-5: rgba(184, 55, 40, .33);
+  --delay-bg-6: rgba(184, 55, 40, .40);
+  --delay-bg-7: rgba(184, 55, 40, .47);
+  --delay-line-1: rgba(255, 110, 92, .20);
+  --delay-line-2: rgba(255, 110, 92, .30);
+  --delay-line-3: rgba(255, 110, 92, .40);
+  --delay-line-4: rgba(255, 110, 92, .50);
+  --delay-line-5: rgba(255, 110, 92, .62);
+  --delay-line-6: rgba(255, 110, 92, .74);
+  --delay-line-7: rgba(255, 110, 92, .88);
+  --delay-ink-muted: #B8BDC6;
+  --delay-ink-tag: #FFA399;
+
   --warn-bg: #C9451D;
   --warn-bg-deep: #8C2C10;
   --warn-on: #FFF6F2;
@@ -195,6 +213,23 @@
   --u-bar-close: rgba(140, 74, 63, .62);
   --u-bar-due: #8C4A3F;
   --u-bar-over: #8C4A3F;
+
+  --delay-bg-1: rgba(155, 54, 43, .05);
+  --delay-bg-2: rgba(155, 54, 43, .09);
+  --delay-bg-3: rgba(155, 54, 43, .13);
+  --delay-bg-4: rgba(155, 54, 43, .18);
+  --delay-bg-5: rgba(155, 54, 43, .23);
+  --delay-bg-6: rgba(155, 54, 43, .28);
+  --delay-bg-7: rgba(155, 54, 43, .34);
+  --delay-line-1: rgba(155, 54, 43, .18);
+  --delay-line-2: rgba(155, 54, 43, .27);
+  --delay-line-3: rgba(155, 54, 43, .36);
+  --delay-line-4: rgba(155, 54, 43, .46);
+  --delay-line-5: rgba(155, 54, 43, .58);
+  --delay-line-6: rgba(155, 54, 43, .70);
+  --delay-line-7: rgba(155, 54, 43, .84);
+  --delay-ink-muted: #3E3731;
+  --delay-ink-tag: #6E1E16;
 
   --warn-bg: #8C4A3F;
   --warn-bg-deep: #68332B;

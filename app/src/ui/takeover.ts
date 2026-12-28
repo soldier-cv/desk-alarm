@@ -43,7 +43,6 @@ const el = {
 // 副本数量按窗口宽度补足：轨道只左移一个副本宽度，换回原点时画面完全相同，中途不留空档
 const warnCopy = `<span class="tk-warn-ico">${ICO.alert(40)}</span><span>WARNING</span><i>///</i><span>强提醒到点，必须处理</span><i>///</i>`;
 const WARN_SPEED = 150; // px/s，慢到能读、快到不显拖沓
-el.warnTrack.innerHTML = `<div class="tk-warn-run"><span class="tk-warn-copy">${warnCopy}</span></div>`;
 
 function fillWarn() {
   const run = el.warnTrack.querySelector<HTMLElement>('.tk-warn-run');
@@ -58,13 +57,39 @@ function fillWarn() {
   run.style.setProperty('--tk-warn-n', String(need));
   run.style.setProperty('--tk-warn-dur', `${unit / WARN_SPEED}s`);
 }
-fillWarn();
+
+function startWarn() {
+  if (!el.warnTrack.querySelector('.tk-warn-run')) {
+    el.warnTrack.innerHTML = `<div class="tk-warn-run"><span class="tk-warn-copy">${warnCopy}</span></div>`;
+  }
+  fillWarn();
+}
+
+function stopWarn() {
+  el.warnTrack.innerHTML = '';
+}
+
 window.addEventListener('resize', fillWarn);
-document.fonts?.ready.then(fillWarn);
+document.fonts?.ready.then(() => { if (current) fillWarn(); });
 
 let current: Payload | null = null;
 let tickTimer: number | null = null;
+let mutedTimer: number | null = null;
 let startedAt = 0;
+
+function stopVisuals() {
+  if (tickTimer !== null) {
+    clearInterval(tickTimer);
+    tickTimer = null;
+  }
+  if (mutedTimer !== null) {
+    clearTimeout(mutedTimer);
+    mutedTimer = null;
+  }
+  el.root.classList.remove('shake');
+  el.root.classList.remove('entering');
+  stopWarn();
+}
 
 function esc(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -135,10 +160,11 @@ function render(p: Payload) {
   cancel?.click();
   startedAt = Date.now();
 
+  el.root.classList.remove('shake');
   el.root.classList.remove('entering');
   void el.root.offsetWidth;
   el.root.classList.add('entering');
-  fillWarn();
+  startWarn();
 
   const at = it.dueAt ?? serverNow();
   const overdueSuffix = it.dueAt !== null && it.dueAt < serverNow() ? ` · 已逾期 ${lateBy(it.dueAt)}` : '';
@@ -198,7 +224,16 @@ function render(p: Payload) {
     el.bar.style.width = `${Math.min(100, (s / 300) * 100)}%`;
   }, 1000);
 
-  if (p.muted) window.setTimeout(() => void invoke('hide_takeover'), 4000);
+  if (mutedTimer !== null) {
+    clearTimeout(mutedTimer);
+    mutedTimer = null;
+  }
+  if (p.muted) {
+    mutedTimer = window.setTimeout(() => {
+      stopVisuals();
+      void invoke('hide_takeover');
+    }, 4000);
+  }
 }
 
 async function send(it: Pursuit, action: FollowupAction, extra: Record<string, unknown> = {}) {
@@ -303,6 +338,11 @@ listen('takeover:close-blocked', () => {
   el.root.classList.add('shake');
 });
 
+listen('takeover:hidden', () => {
+  stopVisuals();
+});
+
 listen('takeover:dismiss', () => {
+  stopVisuals();
   void invoke('hide_takeover');
 });

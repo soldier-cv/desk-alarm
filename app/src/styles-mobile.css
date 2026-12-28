@@ -523,9 +523,24 @@ textarea.input { min-height: 88px; resize: vertical; line-height: 1.55; }
   .mt-warn-run { animation: mt-warn-slide var(--mt-warn-dur, 14s) linear infinite !important; }
 }
 
+.entry.d-1, .entry.d-2, .entry.d-3, .entry.d-4, .entry.d-5, .entry.d-6, .entry.d-7 {
+  margin-bottom: 4px; padding: 0 8px; border-radius: var(--shape-md); border: 1px solid transparent;
+}
+.entry.d-1 { background-color: var(--delay-bg-1); border-color: var(--delay-line-1); }
+.entry.d-2 { background-color: var(--delay-bg-2); border-color: var(--delay-line-2); }
+.entry.d-3 { background-color: var(--delay-bg-3); border-color: var(--delay-line-3); }
+.entry.d-4 { background-color: var(--delay-bg-4); border-color: var(--delay-line-4); }
+.entry.d-5 { background-color: var(--delay-bg-5); border-color: var(--delay-line-5); }
+.entry.d-6 { background-color: var(--delay-bg-6); border-color: var(--delay-line-6); }
+.entry.d-7 { background-color: var(--delay-bg-7); border-color: var(--delay-line-7); }
+.entry.d-5 .entry-meta, .entry.d-6 .entry-meta, .entry.d-7 .entry-meta,
+.entry.d-5 .entry-row button, .entry.d-6 .entry-row button, .entry.d-7 .entry-row button { color: var(--delay-ink-muted); }
+
 .tag[class*="delay-"] { display: block; margin-top: 6px; color: var(--md-on-surface-variant); font-size: 12px; }
-.tag.delay-2, .tag.delay-3, .tag.delay-4 { color: var(--warn-text); }
-.tag.delay-4 { font-weight: 700; }
+.tag.delay-2, .tag.delay-3 { color: var(--warn-text); }
+.tag.delay-4 { color: var(--warn-text); font-weight: 600; }
+.tag.delay-5, .tag.delay-6 { color: var(--delay-ink-tag); font-weight: 600; }
+.tag.delay-7 { color: var(--delay-ink-tag); font-weight: 700; }
 .btn.next-action {
   display: flex; max-width: 100%; min-height: 44px; margin-top: 8px;
   text-align: left; white-space: normal; overflow-wrap: anywhere;

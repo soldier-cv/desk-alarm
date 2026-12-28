@@ -51,7 +51,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "open" => crate::windows::show(app, "main"),
         "capture" => {
             let _ = app.emit(EV_TRAY_CAPTURE, ());
-            crate::windows::show_capture(app);
+            crate::windows::show_capture_async(app);
         }
         "quit" => {
             // 退出前先广播，让前端把 WS 关掉，服务端才会把设备标离线

@@ -1,4 +1,4 @@
-import { askDelay, delayTag, entryTime, progressHtml } from './deadlines';
+import { askDelay, delayClass, delayTag, entryTime, progressHtml } from './deadlines';
 import { buildTimeline, type TimelineEntry } from '../timeline';
 import { addLocalDays, buildDashboard, dashboardRange, formatDuration, type DashboardDay, type DashboardData, type DashboardFocusItem, type DashboardScope, type DashboardTaskItem } from '../dashboard';
 import { dayKeyOf, nextWorkdayAt, resolveCalendarDay } from '../../../shared/calendar';
@@ -736,6 +736,19 @@ async function copyText(text: string): Promise<boolean> {
 /* ------------------------------------------------------------ 视图与渲染 */
 
 let dashboardTimer: number | null = null;
+let mainHidden = false;
+const isMainHidden = () => document.hidden || mainHidden;
+
+function syncMainVisibility() {
+  const hidden = isMainHidden();
+  document.documentElement.classList.toggle('win-hidden', hidden);
+  if (!hidden) {
+    tickUrgency();
+    if (dashboardTimer !== null || (!isLocal() && !loadConfig().device)) {
+      void refresh();
+    }
+  }
+}
 
 function setView(v: View) {
   state.view = v;
@@ -746,7 +759,7 @@ function setView(v: View) {
   }
   if (v === 'dashboard') {
     void refresh();
-    dashboardTimer = window.setInterval(() => void refresh(), 5_000);
+    dashboardTimer = window.setInterval(() => { if (!isMainHidden()) void refresh(); }, 5_000);
   } else {
     void refresh();
   }
@@ -809,7 +822,7 @@ function rowHtml(p: Pursuit): string {
   const ci = checkin ? checkinSummary(p) : null;
 
   return `
-  <div class="item u-${u}${isDone ? ' done' : ''}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}" data-u="${u}">
+  <div class="item u-${u}${delayClass(p)}${isDone ? ' done' : ''}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}" data-u="${u}">
     <div class="it-main">
       <div class="it-time">
         ${entryTime(p, u, ci)}
@@ -905,7 +918,7 @@ function stripHtml(): string {
   return `<div class="strip-head">
     <span>在推进（${strip.all}）· 今天不提醒</span>
   </div>${strip.shown.map((p) => `
-    <div class="item strip${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}">
+    <div class="item strip${delayClass(p)}${state.selected === p.id ? ' on' : ''}" data-id="${esc(p.id)}">
       <div class="it-main">
         <div class="it-time"><span>${esc(advanceDueLabel(p, now))}</span></div>
         <div class="it-title">${esc(p.text)}</div>
@@ -2988,9 +3001,22 @@ function wireEvents() {
 function boot() {
   renderShell();
   wireEvents();
+  document.addEventListener('visibilitychange', syncMainVisibility);
   setLink('connecting');
   if (hasTauri()) {
-    if (isDesktop()) void native('set_close_behavior', { behavior: closeBehavior() });
+    if (isDesktop()) {
+      void native('set_close_behavior', { behavior: closeBehavior() });
+      listen<{ visible: boolean }>('main:visibility', ({ payload }) => {
+        mainHidden = !payload.visible;
+        syncMainVisibility();
+      });
+      void invoke<boolean>('is_main_visible')
+        .then((visible) => {
+          mainHidden = !visible;
+          syncMainVisibility();
+        })
+        .catch(() => {});
+    }
     void native('log_event', { level: 'info', message: '客户端启动' });
   }
   if (isLocal()) {
@@ -3000,13 +3026,14 @@ function boot() {
     rt = new Realtime(onRealtime, setLink);
     rt.connect();
     void loadDevices();
-    if (!loadConfig().device) window.setInterval(() => void refresh(), 10_000);
+    if (!loadConfig().device) window.setInterval(() => { if (!isMainHidden()) void refresh(); }, 10_000);
   }
   void refresh();
 
   renderUpdateBadge();
+  syncMainVisibility();
   tickUrgency();
-  window.setInterval(() => { if (!document.hidden) tickUrgency(); }, 20_000);
+  window.setInterval(() => { if (!isMainHidden()) tickUrgency(); }, 20_000);
 }
 
 function applyDevices(devices: Device[]) {
